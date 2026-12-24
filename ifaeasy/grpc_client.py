@@ -127,9 +127,23 @@ class ReflectiveClient:
                     if name not in self._fds:
                         self._fds[name] = fd
                         out.append(fd)
+                    else:
+                        self._merge_fd(self._fds[name], fd)
             elif r.HasField("error_response"):
                 raise RuntimeError(r.error_response.error_message)
         return out
+
+    @staticmethod
+    def _merge_fd(dst, src):
+        for dep in src.dependency:
+            if dep not in dst.dependency:
+                dst.dependency.append(dep)
+        for attr in ("message_type", "enum_type", "service", "extension"):
+            existing = {x.name for x in getattr(dst, attr)}
+            for item in getattr(src, attr):
+                if item.name not in existing:
+                    getattr(dst, attr).add().CopyFrom(item)
+                    existing.add(item.name)
 
     def _fetch_symbol(self, symbol):
         if symbol in self._fetched:

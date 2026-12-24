@@ -70,6 +70,18 @@ DEVICE_TOOL_SPECS = [
             "required": ["device_name", "io_type_name"]},
     },
     {
+        "name": "ifaeasy_add_subdevice",
+        "description": "通用添加子设备/模块：kind=io_module（本地扩展 IO，如 GL20-1600END）、servo_system（伺服/驱动器，需 port_name + type_name 如 SV660N）、network_slave（网络从站，需 port_name + type_name）、coupler_io（耦合器/RTU 下 IO，需 rtu_name + type_name）。添加后不自动保存工程，建议随后 ifaeasy_module_info/ifaeasy_compile 检查。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "PLC 设备名，如 PLC_1"},
+            "kind": {"type": "string", "description": "io_module | servo_system | network_slave | coupler_io"},
+            "type_name": {"type": "string", "description": "目标模块/驱动器/从站型号名"},
+            "port_name": {"type": "string", "description": "端口名（servo_system/network_slave 必填，如 EtherCAT）"},
+            "rtu_name": {"type": "string", "description": "耦合器/RTU 名（coupler_io 必填）"},
+            "count": {"type": "integer", "description": "添加数量，默认 1"}},
+            "required": ["device_name", "kind", "type_name"]},
+    },
+    {
         "name": "ifaeasy_delete_subdevice",
         "description": "删除设备下的子设备/扩展模块（DeleteSubDevice），通过硬件节点树回读确认；删除后不自动保存工程。",
         "inputSchema": {"type": "object", "properties": {
@@ -397,6 +409,65 @@ def add_io_module(client, device_name, io_type_name, count=1):
             "warnings": ["添加模块后请检查硬件组态/地址映射并重新编译；工程未自动保存"]}
 
 
+def add_subdevice(client, device_name, kind, type_name, port_name="", rtu_name="", count=1):
+    kind = (kind or "").strip().lower() if isinstance(kind, str) else ""
+    type_name = (type_name or "").strip() if isinstance(type_name, str) else ""
+    port_name = (port_name or "").strip() if isinstance(port_name, str) else ""
+    rtu_name = (rtu_name or "").strip() if isinstance(rtu_name, str) else ""
+    kinds = ("io_module", "servo_system", "network_slave", "coupler_io")
+    if kind not in kinds:
+        return {"ok": False, "stage": "validate",
+                "error": "不支持的 kind: %s；可选：%s" % (kind, " / ".join(kinds))}
+    if not type_name:
+        return {"ok": False, "stage": "validate", "error": "type_name 不能为空"}
+    if kind in ("servo_system", "network_slave") and not port_name:
+        return {"ok": False, "stage": "validate", "error": "%s 需要 port_name（端口名，如 EtherCAT）" % kind}
+    if kind == "coupler_io" and not rtu_name:
+        return {"ok": False, "stage": "validate", "error": "coupler_io 需要 rtu_name（耦合器/RTU 名）"}
+    try:
+        count = int(count)
+        if count < 1:
+            raise ValueError
+    except Exception:
+        return {"ok": False, "stage": "validate", "error": "count 必须是 >=1 的整数"}
+    try:
+        item, _ = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    plc_name = item.get("name") or device_name
+    try:
+        if kind == "io_module":
+            method = "AddInputOutputModule"
+            req = {"plcName": plc_name, "iOTypeName": type_name, "count": count}
+        elif kind == "servo_system":
+            method = "AddServoSystem"
+            req = {"plcName": plc_name, "portName": port_name, "servoTypeName": type_name, "count": count}
+        elif kind == "network_slave":
+            method = "AddNetworkSlaveModule"
+            req = {"plcName": plc_name, "portName": port_name, "slaveTypeName": type_name, "count": count}
+        else:
+            method = "AddInputOutputModuleOfCoupler"
+            req = {"plcName": plc_name, "rtuName": rtu_name, "iOTypeName": type_name, "count": count}
+        resp = client.call(PROJECT_EXT, method, req)
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    data, err = _ok_data(resp)
+    if err or not isinstance(data, list) or not data:
+        return {"ok": False, "stage": "create",
+                "error": err or ("添加失败（%s）" % method), "kind": kind, "response": resp}
+    return {"ok": True, "stage": "added",
+            "device": {"identity": item.get("identity"), "name": item.get("name")},
+            "kind": kind, "type_name": type_name, "count": count,
+            "port_name": port_name or None, "rtu_name": rtu_name or None,
+            "modules": [{"identity": m.get("identity"), "name": m.get("name"),
+                         "device_md5": m.get("deviceMD5"), "device_type": m.get("diviceType"),
+                         "root_device_id": m.get("rootDeviceId")} for m in data],
+            "saved": False,
+            "warnings": ["添加子设备后请检查硬件组态/地址映射并重新编译；工程未自动保存"]}
+
+
 def delete_subdevice(client, device_name, subdevice_name):
     subdevice_name = (subdevice_name or "").strip() if isinstance(subdevice_name, str) else ""
     if not subdevice_name:
@@ -457,6 +528,9 @@ def handle_device_tool(name, args, client):
         res = module_info(client, args.get("device_name", ""), args.get("node_name", ""))
     elif name == "ifaeasy_add_io_module":
         res = add_io_module(client, args.get("device_name", ""), args.get("io_type_name", ""), args.get("count", 1))
+    elif name == "ifaeasy_add_subdevice":
+        res = add_subdevice(client, args.get("device_name", ""), args.get("kind", ""), args.get("type_name", ""),
+                            args.get("port_name", ""), args.get("rtu_name", ""), args.get("count", 1))
     elif name == "ifaeasy_delete_subdevice":
         res = delete_subdevice(client, args.get("device_name", ""), args.get("subdevice_name", ""))
     else:

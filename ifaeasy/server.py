@@ -50,7 +50,7 @@ DEVICE_TOOL_NAMES = {
     "ifaeasy_device_types", "ifaeasy_create_device", "ifaeasy_rename_device",
     "ifaeasy_delete_device", "ifaeasy_replace_device_type",
     "ifaeasy_device_info", "ifaeasy_module_info",
-    "ifaeasy_add_io_module", "ifaeasy_delete_subdevice",
+    "ifaeasy_add_io_module", "ifaeasy_add_subdevice", "ifaeasy_delete_subdevice",
 }
 COMPOSITE_TOOLS = {"ifaeasy_export_st", "ifaeasy_apply_st"} | DEVICE_TOOL_NAMES
 

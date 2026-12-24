@@ -191,6 +191,55 @@ class DeviceToolTests(unittest.TestCase):
         res = D.add_io_module(client, "PLC_1", "GL20-1600END", 0)
         self.assertFalse(res["ok"])
 
+    def test_add_subdevice_kinds(self):
+        calls = []
+
+        def rec(name):
+            def h(data):
+                calls.append((name, data))
+                return {"message": "成功", "data": [
+                    {"identity": "m-" + name, "name": name + "_mod", "deviceMD5": "md5",
+                     "diviceType": 3, "rootDeviceId": "root"}]}
+            return h
+
+        client = FakeClient({
+            (DEVICE, "GetDeviceItems"): {"message": "成功", "data": [
+                {"identity": "dev1", "name": "PLC_1", "diviceType": 1}]},
+            ("Project.Extension.v1.IProjectExtensionService", "AddInputOutputModule"): rec("AddInputOutputModule"),
+            ("Project.Extension.v1.IProjectExtensionService", "AddServoSystem"): rec("AddServoSystem"),
+            ("Project.Extension.v1.IProjectExtensionService", "AddNetworkSlaveModule"): rec("AddNetworkSlaveModule"),
+            ("Project.Extension.v1.IProjectExtensionService", "AddInputOutputModuleOfCoupler"): rec("AddInputOutputModuleOfCoupler"),
+        })
+        res = D.add_subdevice(client, "PLC_1", "io_module", "GL20-1600END", count=2)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["kind"], "io_module")
+        res = D.add_subdevice(client, "PLC_1", "servo_system", "SV660N", port_name="EtherCAT", count=1)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["kind"], "servo_system")
+        res = D.add_subdevice(client, "PLC_1", "network_slave", "GL20-1600END", port_name="EtherCAT")
+        self.assertTrue(res["ok"], res)
+        res = D.add_subdevice(client, "PLC_1", "coupler_io", "GL20-1600END", rtu_name="RTU1")
+        self.assertTrue(res["ok"], res)
+        by_name = {n: d for n, d in calls}
+        self.assertEqual(by_name["AddInputOutputModule"], {"plcName": "PLC_1", "iOTypeName": "GL20-1600END", "count": 2})
+        self.assertEqual(by_name["AddServoSystem"], {"plcName": "PLC_1", "portName": "EtherCAT",
+                                                     "servoTypeName": "SV660N", "count": 1})
+        self.assertEqual(by_name["AddNetworkSlaveModule"], {"plcName": "PLC_1", "portName": "EtherCAT",
+                                                            "slaveTypeName": "GL20-1600END", "count": 1})
+        self.assertEqual(by_name["AddInputOutputModuleOfCoupler"], {"plcName": "PLC_1", "rtuName": "RTU1",
+                                                                   "iOTypeName": "GL20-1600END", "count": 1})
+
+        for kwargs in (
+            {"kind": "servo_system", "type_name": "SV660N"},
+            {"kind": "network_slave", "type_name": "SV660N"},
+            {"kind": "coupler_io", "type_name": "GL20-1600END"},
+            {"kind": "bogus", "type_name": "X"},
+            {"kind": "io_module", "type_name": "GL20-1600END", "count": 0},
+        ):
+            r = D.add_subdevice(client, "PLC_1", **kwargs)
+            self.assertFalse(r["ok"], kwargs)
+            self.assertEqual(r["stage"], "validate")
+
     def test_delete_subdevice(self):
         nodes = [{"identity": "mod1", "name": "GL20_1600END", "type": "Logic_HardwareDevice"}]
 

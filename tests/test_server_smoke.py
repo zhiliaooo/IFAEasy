@@ -15,7 +15,7 @@ EXPECTED = {
     "ifaeasy_device_types", "ifaeasy_create_device", "ifaeasy_rename_device",
     "ifaeasy_delete_device", "ifaeasy_replace_device_type",
     "ifaeasy_device_info", "ifaeasy_module_info",
-    "ifaeasy_add_io_module", "ifaeasy_delete_subdevice",
+    "ifaeasy_add_io_module", "ifaeasy_add_subdevice", "ifaeasy_delete_subdevice",
 }
 
 
@@ -37,7 +37,7 @@ class ServerSmokeTests(unittest.TestCase):
         lines = [ln for ln in out.splitlines() if ln.strip()]
         self.assertGreaterEqual(len(lines), 2, out)
         init = json.loads(lines[0])
-        self.assertEqual(init["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.4"})
+        self.assertEqual(init["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.5"})
         tools = json.loads(lines[1])
         names = {t["name"] for t in tools["result"]["tools"]}
         self.assertEqual(names, EXPECTED)

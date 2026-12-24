@@ -23,7 +23,8 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 | 查看设备组态（端口、协议、IP、硬件节点） | `ifaeasy_device_info` |
 | 查看硬件节点/模块详情（属性、参数、变量映射） | `ifaeasy_module_info` |
 | 添加本地扩展 IO 模块 | `ifaeasy_add_io_module`（如 `io_type_name="GL20-1600END"`；添加后检查组态并重新编译；不自动保存） |
-| 删除子设备/扩展模块 | `ifaeasy_delete_subdevice`（按名称或 nodeId；回读硬件节点确认；不自动保存） |
+| 添加通用子设备（伺服/驱动器、网络从站、耦合器 IO） | `ifaeasy_add_subdevice`（`kind=servo_system` / `network_slave` / `coupler_io` / `io_module`；伺服/从站需 `port_name`，耦合器需 `rtu_name`；添加后检查硬件组态并重新编译；不自动保存） |
+| 删除子设备/扩展模块 | `ifaeasy_delete_subdevice`（按名称或 nodeId；支持任意子设备节点；回读硬件节点确认；不自动保存） |
 | 查环境/IDE/API/工程状态 | 基础工具：`ifaeasy_health` |
 | 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare` / `ifaeasy_restart` |
 | 打开/保存/关闭/新建工程 | 基础工具：`ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` |

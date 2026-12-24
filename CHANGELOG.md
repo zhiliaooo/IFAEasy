@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-25
+
+### 新增
+
+- 设备工具 `ifaeasy_add_subdevice`：通用添加子设备，支持 `io_module`、`servo_system`（伺服/驱动器）、`network_slave`（网络从站）、`coupler_io`（耦合器 IO）。
+
+### 修复
+
+- 修复 gRPC 反射描述符在不同调用顺序下 `.Protos/` 路径与同名 proto 合并导致描述符池缺少服务的问题（如先调用 Project.Extension 再调用 DeviceSystem）。
+- 硬件节点扁平化按 identity 去重（顶层与父节点 children 同时出现同一模块时不再重复）。
+
 ## [0.1.4] - 2026-12-25
 
 ### 新增
