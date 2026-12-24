@@ -1,0 +1,157 @@
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from ifaeasy import tools_device as D
+from tests.fake_client import FakeClient
+
+DEVICE = "DeviceSystem.v1.IDeviceSystemService"
+LOGIC = "OpenApiLogic.v1.ILogicDeviceService"
+
+TYPES = [
+    {"name": "EVO410-A12P16(N16)", "versions": ["V1.8", "V1.7", "V1.5"]},
+    {"name": "EVO523-0808TN(TP)", "versions": ["V1.8", "V1.6"]},
+]
+
+
+def make_client():
+    items = [{"identity": "dev1", "name": "PLC_1", "deviceMD5": "md5-1", "diviceType": 1, "rootDeviceId": "dev1"}]
+
+    def get_items(data):
+        return {"message": "成功", "data": [dict(x) for x in items]}
+
+    def create(data):
+        if data["deviceName"] == "PLC_1":
+            return {"code": 20012, "message": "相同名称的对象已存在！"}
+        item = {"identity": "dev-" + data["deviceName"], "name": data["deviceName"],
+                "deviceMD5": "md5-new", "diviceType": 1, "rootDeviceId": "dev-" + data["deviceName"]}
+        items.append(item)
+        return {"message": "成功", "data": item}
+
+    def rename(data):
+        for it in items:
+            if it["identity"] == data["deviceId"]:
+                it["name"] = data["name"]
+        # real API sometimes returns this odd error even though rename took effect
+        return {"code": 2, "message": "Interceptors failed to set a return value"}
+
+    def delete(data):
+        items[:] = [it for it in items if it["identity"] != data["deviceId"]]
+        return {"message": "成功", "data": True}
+
+    handlers = {
+        (DEVICE, "GetDeviceItems"): get_items,
+        (DEVICE, "GetAllControllerDeviceTypeInfos"): {"message": "成功", "data": TYPES},
+        (DEVICE, "CreateDeviceByTypeName"): create,
+        (DEVICE, "RenameDevice"): rename,
+        (DEVICE, "DeleteDevice"): delete,
+        (DEVICE, "GetDevicePortItems"): {"message": "成功", "data": [
+            {"portName": "LAN1", "portID": "port-lan1", "portType": 196608}]},
+        (DEVICE, "GetDeviceProtocolItems"): {"message": "成功"},
+        (LOGIC, "GetDeviceIPInProject"): {"message": "成功", "data": [
+            {"lanName": "LAN1", "IsUseGateway": True, "IpAddress": "192.168.1.88",
+             "SubnetMask": "255.255.255.0", "Gateway": "192.168.1.1"}]},
+        (LOGIC, "GetHardwareNodes"): {"message": "成功", "data": [
+            {"identity": "hw1", "name": "Inovance_Bus", "type": "Logic_Port_LocalBus",
+             "children": [{"identity": "hw2", "name": "Module_1", "type": "Logic_HardwareDevice"}]}]},
+        (LOGIC, "GetModuleInfo"): lambda data: {
+            "message": "成功",
+            "data": {"deviceInfo": {"deviceId": data.get("nodeId"), "name": "node-" + str(data.get("nodeId"))},
+                     "attribute": {"Disabled": "False"}, "busTask": {}}},
+    }
+    return FakeClient(handlers)
+
+
+class DeviceToolTests(unittest.TestCase):
+    def test_device_types_and_keyword_filter(self):
+        client = make_client()
+        res = D.device_types(client)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["count"], 2)
+        res = D.device_types(client, "evo523")
+        self.assertEqual(res["count"], 1)
+        self.assertEqual(res["types"][0]["name"], "EVO523-0808TN(TP)")
+
+    def test_create_device_default_and_explicit_version(self):
+        client = make_client()
+        res = D.create_device(client, "EVO410-A12P16(N16)", "PLC_2")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["device"]["identity"], "dev-PLC_2")
+        self.assertEqual(res["device"]["version"], "V1.8")
+        cr = [c for c in client.calls if c[1] == "CreateDeviceByTypeName"][0][2]
+        self.assertEqual(cr, {"typeName": "EVO410-A12P16(N16)", "deviceName": "PLC_2",
+                              "deviceVersion": "V1.8", "parentNodeId": ""})
+
+        client = make_client()
+        res = D.create_device(client, "EVO410-A12P16(N16)", "PLC_3", "V1.5")
+        self.assertTrue(res["ok"], res)
+        cr = [c for c in client.calls if c[1] == "CreateDeviceByTypeName"][0][2]
+        self.assertEqual(cr["deviceVersion"], "V1.5")
+
+        res = D.create_device(client, "EVO410-A12P16(N16)", "PLC_1")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+        res = D.create_device(client, "NOPE", "PLC_4")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+        res = D.create_device(client, "EVO410-A12P16(N16)", "PLC_4", "V9.9")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+
+    def test_rename_device_verifies_by_readback_despite_odd_response(self):
+        client = make_client()
+        res = D.rename_device(client, "PLC_1", "PLC_1R")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["device"]["name"], "PLC_1R")
+        calls = [c for c in client.calls if c[1] == "GetDeviceItems"]
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(res["warnings"])
+
+        client = make_client()
+        res = D.rename_device(client, "PLC_1", "PLC_1")
+        self.assertFalse(res["ok"])
+        res = D.rename_device(client, "NoSuch", "X")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+
+    def test_delete_device(self):
+        client = make_client()
+        res = D.delete_device(client, "PLC_1")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual([c for c in client.calls if c[1] == "DeleteDevice"][0][2], {"deviceId": "dev1"})
+        res = D.delete_device(client, "PLC_1")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+
+    def test_device_info_collects_ports_ip_and_hardware(self):
+        client = make_client()
+        res = D.device_info(client, "PLC_1")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["device"]["name"], "PLC_1")
+        self.assertEqual(res["ports"][0]["portName"], "LAN1")
+        self.assertEqual(res["ip"][0]["IpAddress"], "192.168.1.88")
+        self.assertEqual(res["hardware_nodes"][0]["name"], "Inovance_Bus")
+        self.assertEqual(res["protocols"], [])
+
+    def test_module_info_node_lookup_and_all(self):
+        client = make_client()
+        res = D.module_info(client, "PLC_1", "Module_1")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["node"]["identity"], "hw2")
+        self.assertEqual(res["module"]["deviceInfo"]["deviceId"], "hw2")
+
+        res = D.module_info(client, "PLC_1")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(len(res["modules"]), 2)
+
+        res = D.module_info(client, "PLC_1", "NoSuch")
+        self.assertFalse(res["ok"])
+        self.assertIn("Inovance_Bus", res["error"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

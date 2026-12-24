@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-25
+
+### 新增
+
+- 设备与硬件组态工具（6 个）：
+  - `ifaeasy_device_types`：查询可添加的 PLC/控制器设备类型及版本列表。
+  - `ifaeasy_create_device`：添加 PLC/控制器设备（可指定类型、名称、版本）。
+  - `ifaeasy_rename_device`：重命名设备并通过设备列表回读验证。
+  - `ifaeasy_delete_device`：删除设备并通过设备列表回读确认。
+  - `ifaeasy_device_info`：查询设备信息、端口、协议、IP 配置与硬件节点树。
+  - `ifaeasy_module_info`：查询硬件节点（模块/端口）的组态详情（属性、参数、变量映射）。
+
 ## [0.1.1] - 2026-12-25
 
 ### 新增

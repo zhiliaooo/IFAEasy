@@ -17,6 +17,10 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 | 重命名对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_rename_object`（方法/动作/功能块/函数/DUT 的调用与类型引用由 IFA 自动更新；不自动保存） |
 | 重命名变量（全局变量 / POU 或 Method 局部变量） | 复合工具：`ifaeasy_rename_variable`（工具同步更新 ST 引用；跳过注释/字符串/`.成员` 访问；同名局部变量遮蔽时会跳过并 warning；不自动保存） |
 | 删除程序对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_delete_object`（FB 带 Method/Action 时用 `recursive=true`；不自动保存） |
+| 添加设备（PLC/控制器） | 先用 `ifaeasy_device_types` 查询类型与版本，再调用 `ifaeasy_create_device`（不自动保存） |
+| 重命名/删除设备 | `ifaeasy_rename_device` / `ifaeasy_delete_device`（通过设备列表回读验证；不自动保存） |
+| 查看设备组态（端口、协议、IP、硬件节点） | `ifaeasy_device_info` |
+| 查看硬件节点/模块详情（属性、参数、变量映射） | `ifaeasy_module_info` |
 | 查环境/IDE/API/工程状态 | 基础工具：`ifaeasy_health` |
 | 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare` / `ifaeasy_restart` |
 | 打开/保存/关闭/新建工程 | 基础工具：`ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` |

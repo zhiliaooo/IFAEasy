@@ -36,12 +36,12 @@ class ProjectCleanTests(unittest.TestCase):
     def test_brand_constants(self):
         import ifaeasy
         self.assertEqual(ifaeasy.SERVER_NAME, "IFAEasy")
-        self.assertEqual(ifaeasy.__version__, "0.1.1")
+        self.assertEqual(ifaeasy.__version__, "0.1.2")
 
     def test_pyproject_and_readme_are_ours(self):
         pyproject = read_text(os.path.join(ROOT, "pyproject.toml"))
         self.assertIn('name = "ifaeasy"', pyproject)
-        self.assertIn('version = "0.1.1"', pyproject)
+        self.assertIn('version = "0.1.2"', pyproject)
         readme = read_text(os.path.join(ROOT, "README.md"))
         self.assertIn("IFAEasy", readme)
 

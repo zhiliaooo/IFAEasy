@@ -1,0 +1,303 @@
+# -*- coding: utf-8 -*-
+"""Device and hardware configuration tools."""
+from ifaeasy.grpc_client import DEVICE, LOGIC
+from ifaeasy.tool_result import tool_error, tool_ok
+
+DEVICE_TOOL_SPECS = [
+    {
+        "name": "ifaeasy_device_types",
+        "description": "查询工程可添加的 PLC/控制器设备类型及可用版本列表（可选 keyword 过滤类型名）。",
+        "inputSchema": {"type": "object", "properties": {
+            "keyword": {"type": "string", "description": "按类型名过滤，不区分大小写"}}, "required": []},
+    },
+    {
+        "name": "ifaeasy_create_device",
+        "description": "向当前工程添加一个 PLC/控制器设备（CreateDeviceByTypeName）。device_version 省略时默认取该类型最新版本（版本列表第一个）；创建后不自动保存工程。",
+        "inputSchema": {"type": "object", "properties": {
+            "type_name": {"type": "string", "description": "控制器类型名，如 EVO410-A12P16(N16)"},
+            "device_name": {"type": "string", "description": "新设备名称，如 PLC_1"},
+            "device_version": {"type": "string", "description": "版本，如 V1.8；省略取最新"},
+            "parent_node_id": {"type": "string", "description": "父节点 id，可选"}},
+            "required": ["type_name", "device_name"]},
+    },
+    {
+        "name": "ifaeasy_rename_device",
+        "description": "重命名工程中的设备（RenameDevice），并通过设备列表回读验证改名成功；不自动保存工程。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "当前设备名"},
+            "new_name": {"type": "string", "description": "新设备名"}},
+            "required": ["device_name", "new_name"]},
+    },
+    {
+        "name": "ifaeasy_delete_device",
+        "description": "删除工程中的设备（DeleteDevice），并通过设备列表回读确认删除；不自动保存工程。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "设备名"}},
+            "required": ["device_name"]},
+    },
+    {
+        "name": "ifaeasy_device_info",
+        "description": "查询设备的硬件组态信息：设备信息、端口列表、协议列表、IP 配置、硬件节点树。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "设备名"}},
+            "required": ["device_name"]},
+    },
+    {
+        "name": "ifaeasy_module_info",
+        "description": "查询设备硬件节点（模块/端口）的组态详情：属性、总线任务、参数与变量映射（GetModuleInfo）。不传 node_name 时返回全部硬件节点详情。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "设备名"},
+            "node_name": {"type": "string", "description": "硬件节点名或 nodeId，可选"}},
+            "required": ["device_name"]},
+    },
+]
+
+
+def _ok_data(resp):
+    if not isinstance(resp, dict):
+        return None, "接口未返回有效结果"
+    if resp.get("code") not in (None, 0):
+        return None, resp.get("message") or ("接口返回错误码 %s" % resp.get("code"))
+    data = resp.get("data")
+    if data in (None, False, ""):
+        return None, resp.get("message") or "接口返回为空"
+    return data, None
+
+
+def _device_items(client):
+    resp = client.call(DEVICE, "GetDeviceItems", {})
+    data, err = _ok_data(resp)
+    if err:
+        raise RuntimeError(err)
+    return data if isinstance(data, list) else []
+
+
+def _find_device(client, name):
+    name = (name or "").strip() if isinstance(name, str) else ""
+    if not name:
+        raise ValueError("device_name 不能为空")
+    items = _device_items(client)
+    matches = [d for d in items if d.get("name") == name or d.get("identity") == name]
+    if not matches:
+        raise ValueError("未找到设备 %s；可选：%s" % (name, ", ".join(d.get("name", "") for d in items) or "(无)"))
+    if len(matches) > 1:
+        raise ValueError("找到多个同名设备 %s" % name)
+    return matches[0], items
+
+
+def device_types(client, keyword=""):
+    try:
+        resp = client.call(DEVICE, "GetAllControllerDeviceTypeInfos", {})
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    data, err = _ok_data(resp)
+    if err:
+        return {"ok": False, "stage": "query", "error": err}
+    types = data if isinstance(data, list) else []
+    kw = (keyword or "").strip().lower()
+    if kw:
+        types = [t for t in types if kw in str(t.get("name", "")).lower()]
+    return {"ok": True, "stage": "listed", "count": len(types), "types": types}
+
+
+def create_device(client, type_name, device_name, device_version="", parent_node_id=""):
+    type_name = (type_name or "").strip() if isinstance(type_name, str) else ""
+    device_name = (device_name or "").strip() if isinstance(device_name, str) else ""
+    if not type_name:
+        return {"ok": False, "stage": "validate", "error": "type_name 不能为空"}
+    if not device_name or any(ch.isspace() for ch in device_name):
+        return {"ok": False, "stage": "validate", "error": "device_name 不能为空或包含空白"}
+    try:
+        existing = _device_items(client)
+        if any(d.get("name") == device_name for d in existing):
+            return {"ok": False, "stage": "validate", "error": "设备名称已存在: %s" % device_name}
+        resp = client.call(DEVICE, "GetAllControllerDeviceTypeInfos", {})
+        types, err = _ok_data(resp)
+        if err:
+            return {"ok": False, "stage": "query", "error": err}
+        match = next((t for t in (types or []) if t.get("name") == type_name), None)
+        if not match:
+            return {"ok": False, "stage": "validate",
+                    "error": "未找到设备类型 %s（可先调用 ifaeasy_device_types 查询）" % type_name}
+        versions = match.get("versions") or []
+        version = (device_version or "").strip() or (versions[0] if versions else "")
+        if not version:
+            return {"ok": False, "stage": "validate", "error": "设备类型 %s 没有可用版本" % type_name}
+        if version not in versions:
+            return {"ok": False, "stage": "validate",
+                    "error": "设备类型 %s 不支持版本 %s；可选：%s" % (type_name, version, ", ".join(versions))}
+        cr = client.call(DEVICE, "CreateDeviceByTypeName", {
+            "typeName": type_name, "deviceName": device_name, "deviceVersion": version,
+            "parentNodeId": parent_node_id or ""})
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    data, err = _ok_data(cr)
+    if err or not isinstance(data, dict) or not data.get("identity"):
+        return {"ok": False, "stage": "create", "error": err or "创建设备未返回设备信息"}
+    return {"ok": True, "stage": "created",
+            "device": {"identity": data.get("identity"), "name": data.get("name") or device_name,
+                       "device_md5": data.get("deviceMD5"), "device_type": data.get("diviceType"),
+                       "root_device_id": data.get("rootDeviceId"),
+                       "type_name": type_name, "version": version},
+            "saved": False}
+
+
+def rename_device(client, device_name, new_name):
+    new_name = (new_name or "").strip() if isinstance(new_name, str) else ""
+    if not new_name or any(ch.isspace() for ch in new_name):
+        return {"ok": False, "stage": "validate", "error": "new_name 不能为空或包含空白"}
+    try:
+        item, items = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    if any(d.get("name") == new_name for d in items):
+        return {"ok": False, "stage": "validate", "error": "设备名称已存在: %s" % new_name}
+    try:
+        resp = client.call(DEVICE, "RenameDevice", {"deviceId": item["identity"], "name": new_name})
+        after = _device_items(client)
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    cur = next((d for d in after if d.get("identity") == item["identity"]), None)
+    if not cur or cur.get("name") != new_name:
+        return {"ok": False, "stage": "rename",
+                "error": resp.get("message") if isinstance(resp, dict) else "重命名失败",
+                "response": resp}
+    return {"ok": True, "stage": "renamed",
+            "device": {"identity": item["identity"], "old_name": item.get("name"), "name": new_name},
+            "saved": False,
+            "warnings": ["RenameDevice 接口可能返回异常提示；已通过设备列表回读确认改名生效"]}
+
+
+def delete_device(client, device_name):
+    try:
+        item, _ = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    try:
+        resp = client.call(DEVICE, "DeleteDevice", {"deviceId": item["identity"]})
+        after = _device_items(client)
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    if any(d.get("identity") == item["identity"] for d in after):
+        return {"ok": False, "stage": "delete",
+                "error": resp.get("message") if isinstance(resp, dict) else "删除失败",
+                "response": resp}
+    return {"ok": True, "stage": "deleted",
+            "device": {"identity": item["identity"], "name": item.get("name")},
+            "saved": False}
+
+
+def _flatten_hw_nodes(nodes, out=None):
+    out = out if out is not None else []
+    for n in nodes or []:
+        out.append(n)
+        if n.get("children"):
+            _flatten_hw_nodes(n.get("children"), out)
+    return out
+
+
+def device_info(client, device_name):
+    try:
+        item, _ = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    did = item["identity"]
+    warnings = []
+
+    def safe(service, method, req, label):
+        try:
+            r = client.call(service, method, req)
+            if isinstance(r, dict) and r.get("code") not in (None, 0):
+                warnings.append("%s: %s" % (label, r.get("message") or r.get("code")))
+                return []
+            d = r.get("data") if isinstance(r, dict) else None
+            return d if d is not None else []
+        except Exception as e:
+            warnings.append("%s: %s" % (label, e))
+            return []
+
+    ports = safe(DEVICE, "GetDevicePortItems", {"deviceId": did}, "GetDevicePortItems")
+    protocols = safe(DEVICE, "GetDeviceProtocolItems", {"deviceId": did}, "GetDeviceProtocolItems")
+    ip = safe(LOGIC, "GetDeviceIPInProject", {"deviceId": did}, "GetDeviceIPInProject")
+    hw = safe(LOGIC, "GetHardwareNodes", {"deviceId": did}, "GetHardwareNodes")
+    return {"ok": True, "stage": "queried",
+            "device": {"identity": item.get("identity"), "name": item.get("name"),
+                       "device_md5": item.get("deviceMD5"), "device_type": item.get("diviceType"),
+                       "root_device_id": item.get("rootDeviceId")},
+            "ports": ports if isinstance(ports, list) else [],
+            "protocols": protocols if isinstance(protocols, list) else [],
+            "ip": ip if isinstance(ip, list) else [],
+            "hardware_nodes": hw if isinstance(hw, list) else [],
+            "warnings": warnings}
+
+
+def module_info(client, device_name, node_name=""):
+    try:
+        item, _ = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    did = item["identity"]
+    try:
+        hr = client.call(LOGIC, "GetHardwareNodes", {"deviceId": did})
+        hw, err = _ok_data(hr)
+        if err:
+            return {"ok": False, "stage": "query", "error": err}
+        nodes = _flatten_hw_nodes(hw if isinstance(hw, list) else [])
+        if node_name:
+            matches = [n for n in nodes if n.get("name") == node_name or n.get("identity") == node_name]
+            if not matches:
+                return {"ok": False, "stage": "validate",
+                        "error": "未找到硬件节点 %s；可选：%s" % (node_name, ", ".join(n.get("name", "") for n in nodes))}
+            node = matches[0]
+            mr = client.call(LOGIC, "GetModuleInfo", {"deviceId": did, "nodeId": node["identity"]})
+            data, merr = _ok_data(mr)
+            if merr:
+                return {"ok": False, "stage": "query", "error": merr}
+            return {"ok": True, "stage": "queried", "device": item.get("name"),
+                    "node": {"identity": node.get("identity"), "name": node.get("name"),
+                             "type": node.get("type"), "description": node.get("description")},
+                    "module": data}
+        modules = []
+        for n in nodes:
+            try:
+                mr = client.call(LOGIC, "GetModuleInfo", {"deviceId": did, "nodeId": n["identity"]})
+                data, merr = _ok_data(mr)
+                if merr:
+                    modules.append({"node": n, "error": merr})
+                else:
+                    modules.append({"node": {"identity": n.get("identity"), "name": n.get("name"),
+                                             "type": n.get("type"), "description": n.get("description")},
+                                    "module": data})
+            except Exception as e:
+                modules.append({"node": {"identity": n.get("identity"), "name": n.get("name")}, "error": str(e)})
+        return {"ok": True, "stage": "queried", "device": item.get("name"), "modules": modules}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+
+
+def handle_device_tool(name, args, client):
+    args = args or {}
+    if name == "ifaeasy_device_types":
+        res = device_types(client, args.get("keyword", ""))
+    elif name == "ifaeasy_create_device":
+        res = create_device(client, args.get("type_name", ""), args.get("device_name", ""),
+                            args.get("device_version", ""), args.get("parent_node_id", ""))
+    elif name == "ifaeasy_rename_device":
+        res = rename_device(client, args.get("device_name", ""), args.get("new_name", ""))
+    elif name == "ifaeasy_delete_device":
+        res = delete_device(client, args.get("device_name", ""))
+    elif name == "ifaeasy_device_info":
+        res = device_info(client, args.get("device_name", ""))
+    elif name == "ifaeasy_module_info":
+        res = module_info(client, args.get("device_name", ""), args.get("node_name", ""))
+    else:
+        return None
+    return tool_ok(res) if res.get("ok") else tool_error(res)

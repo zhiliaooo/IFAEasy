@@ -12,12 +12,18 @@ try:
     from ifaeasy import tools_st
 except Exception:
     tools_st = None
+try:
+    from ifaeasy import tools_device
+except Exception:
+    tools_device = None
 
 
 def tool_specs():
     specs = list(tools_basic.BASIC_TOOL_SPECS)
     if tools_st is not None:
         specs.extend(getattr(tools_st, "ST_TOOL_SPECS", []))
+    if tools_device is not None:
+        specs.extend(getattr(tools_device, "DEVICE_TOOL_SPECS", []))
     return specs
 
 
@@ -40,7 +46,11 @@ def _attach_diagnostic(res, tname, targs, err_text):
 
 
 NO_CLIENT_TOOLS = {"ifaeasy_health", "ifaeasy_prepare", "ifaeasy_restart", "ifaeasy_feedback"}
-COMPOSITE_TOOLS = {"ifaeasy_export_st", "ifaeasy_apply_st"}
+DEVICE_TOOL_NAMES = {
+    "ifaeasy_device_types", "ifaeasy_create_device", "ifaeasy_rename_device",
+    "ifaeasy_delete_device", "ifaeasy_device_info", "ifaeasy_module_info",
+}
+COMPOSITE_TOOLS = {"ifaeasy_export_st", "ifaeasy_apply_st"} | DEVICE_TOOL_NAMES
 
 
 def _call_tool(tname, targs, client):
@@ -61,6 +71,8 @@ def _call_tool(tname, targs, client):
         res = tools_basic.handle_basic_tool(tname, targs, client)
         if res is None and tools_st is not None:
             res = tools_st.handle_st_tool(tname, targs, client)
+        if res is None and tools_device is not None:
+            res = tools_device.handle_device_tool(tname, targs, client)
         if res is None:
             return None, ("unknown tool: %s" % tname)
         is_err = bool(res.get("isError"))
