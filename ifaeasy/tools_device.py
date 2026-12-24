@@ -3,6 +3,8 @@
 from ifaeasy.grpc_client import DEVICE, LOGIC
 from ifaeasy.tool_result import tool_error, tool_ok
 
+PROJECT_EXT = "Project.Extension.v1.IProjectExtensionService"
+
 DEVICE_TOOL_SPECS = [
     {
         "name": "ifaeasy_device_types",
@@ -57,6 +59,23 @@ DEVICE_TOOL_SPECS = [
             "device_name": {"type": "string", "description": "设备名"},
             "node_name": {"type": "string", "description": "硬件节点名或 nodeId，可选"}},
             "required": ["device_name"]},
+    },
+    {
+        "name": "ifaeasy_add_io_module",
+        "description": "给 PLC 添加本地扩展 IO 模块（例如 io_type_name=\"GL20-1600END\"，支持 count 数量）。返回新增模块信息（identity/name/deviceMD5 等）；添加后不自动保存工程，建议随后 ifaeasy_module_info/ifaeasy_compile 检查。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "PLC 设备名，如 PLC_1"},
+            "io_type_name": {"type": "string", "description": "扩展 IO 模块型号名，如 GL20-1600END"},
+            "count": {"type": "integer", "description": "添加数量，默认 1"}},
+            "required": ["device_name", "io_type_name"]},
+    },
+    {
+        "name": "ifaeasy_delete_subdevice",
+        "description": "删除设备下的子设备/扩展模块（DeleteSubDevice），通过硬件节点树回读确认；删除后不自动保存工程。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "PLC 设备名"},
+            "subdevice_name": {"type": "string", "description": "子设备/模块名称或 nodeId"}},
+            "required": ["device_name", "subdevice_name"]},
     },
 ]
 
@@ -245,12 +264,18 @@ def replace_device_type(client, device_name, type_name):
             "warnings": ["设备型号替换后请重新编译并检查硬件组态/地址映射；工程未自动保存"]}
 
 
-def _flatten_hw_nodes(nodes, out=None):
+def _flatten_hw_nodes(nodes, out=None, seen=None):
     out = out if out is not None else []
+    seen = seen if seen is not None else set()
     for n in nodes or []:
+        nid = n.get("identity")
+        if nid and nid in seen:
+            continue
+        if nid:
+            seen.add(nid)
         out.append(n)
         if n.get("children"):
-            _flatten_hw_nodes(n.get("children"), out)
+            _flatten_hw_nodes(n.get("children"), out, seen)
     return out
 
 
@@ -337,6 +362,82 @@ def module_info(client, device_name, node_name=""):
         return {"ok": False, "stage": "connection", "error": str(e)}
 
 
+def add_io_module(client, device_name, io_type_name, count=1):
+    io_type_name = (io_type_name or "").strip() if isinstance(io_type_name, str) else ""
+    if not io_type_name:
+        return {"ok": False, "stage": "validate", "error": "io_type_name 不能为空（例如 GL20-1600END）"}
+    try:
+        count = int(count)
+        if count < 1:
+            raise ValueError
+    except Exception:
+        return {"ok": False, "stage": "validate", "error": "count 必须是 >=1 的整数"}
+    try:
+        item, _ = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    try:
+        resp = client.call(PROJECT_EXT, "AddInputOutputModule", {
+            "plcName": item.get("name") or device_name, "iOTypeName": io_type_name, "count": count})
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    data, err = _ok_data(resp)
+    if err or not isinstance(data, list) or not data:
+        return {"ok": False, "stage": "create",
+                "error": err or "添加 IO 模块失败", "response": resp}
+    return {"ok": True, "stage": "added",
+            "device": {"identity": item.get("identity"), "name": item.get("name")},
+            "io_type_name": io_type_name, "count": count,
+            "modules": [{"identity": m.get("identity"), "name": m.get("name"),
+                         "device_md5": m.get("deviceMD5"), "device_type": m.get("diviceType"),
+                         "root_device_id": m.get("rootDeviceId")} for m in data],
+            "saved": False,
+            "warnings": ["添加模块后请检查硬件组态/地址映射并重新编译；工程未自动保存"]}
+
+
+def delete_subdevice(client, device_name, subdevice_name):
+    subdevice_name = (subdevice_name or "").strip() if isinstance(subdevice_name, str) else ""
+    if not subdevice_name:
+        return {"ok": False, "stage": "validate", "error": "subdevice_name 不能为空"}
+    try:
+        item, _ = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    did = item["identity"]
+    try:
+        hr = client.call(LOGIC, "GetHardwareNodes", {"deviceId": did})
+        hw, err = _ok_data(hr)
+        if err:
+            return {"ok": False, "stage": "query", "error": err}
+        nodes = _flatten_hw_nodes(hw if isinstance(hw, list) else [])
+        matches = [n for n in nodes if n.get("name") == subdevice_name or n.get("identity") == subdevice_name]
+        if not matches:
+            return {"ok": False, "stage": "validate",
+                    "error": "未找到子设备/模块 %s；可选：%s" % (subdevice_name, ", ".join(n.get("name", "") for n in nodes))}
+        if len(matches) > 1:
+            return {"ok": False, "stage": "validate",
+                    "error": "找到多个同名子设备 %s，请改传 nodeId" % subdevice_name}
+        node = matches[0]
+        resp = client.call(DEVICE, "DeleteSubDevice", {"subDeviceEntityId": node["identity"]})
+        after = client.call(LOGIC, "GetHardwareNodes", {"deviceId": did})
+        after_nodes = _flatten_hw_nodes(after.get("data") if isinstance(after.get("data"), list) else [])
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    if any(n.get("identity") == node["identity"] for n in after_nodes):
+        return {"ok": False, "stage": "delete",
+                "error": resp.get("message") if isinstance(resp, dict) else "删除子设备失败",
+                "response": resp}
+    return {"ok": True, "stage": "deleted",
+            "device": {"identity": did, "name": item.get("name")},
+            "subdevice": {"identity": node.get("identity"), "name": node.get("name"),
+                          "type": node.get("type"), "description": node.get("description")},
+            "saved": False}
+
+
 def handle_device_tool(name, args, client):
     args = args or {}
     if name == "ifaeasy_device_types":
@@ -354,6 +455,10 @@ def handle_device_tool(name, args, client):
         res = device_info(client, args.get("device_name", ""))
     elif name == "ifaeasy_module_info":
         res = module_info(client, args.get("device_name", ""), args.get("node_name", ""))
+    elif name == "ifaeasy_add_io_module":
+        res = add_io_module(client, args.get("device_name", ""), args.get("io_type_name", ""), args.get("count", 1))
+    elif name == "ifaeasy_delete_subdevice":
+        res = delete_subdevice(client, args.get("device_name", ""), args.get("subdevice_name", ""))
     else:
         return None
     return tool_ok(res) if res.get("ok") else tool_error(res)

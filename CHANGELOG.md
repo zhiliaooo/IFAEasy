@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-25
+
+### 新增
+
+- 设备工具 `ifaeasy_add_io_module`：给 PLC 添加本地扩展 IO 模块（如 `GL20-1600END`，支持 `count`）。
+- 设备工具 `ifaeasy_delete_subdevice`：删除设备下的子设备/扩展模块，通过硬件节点树回读确认。
+
 ## [0.1.3] - 2026-12-25
 
 ### 新增

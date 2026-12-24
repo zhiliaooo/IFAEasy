@@ -170,6 +170,52 @@ class DeviceToolTests(unittest.TestCase):
         self.assertEqual(res["hardware_nodes"][0]["name"], "Inovance_Bus")
         self.assertEqual(res["protocols"], [])
 
+    def test_add_io_module(self):
+        client = FakeClient({
+            (DEVICE, "GetDeviceItems"): {"message": "成功", "data": [
+                {"identity": "dev1", "name": "PLC_1", "deviceMD5": "md5-1", "diviceType": 1}]},
+            ("Project.Extension.v1.IProjectExtensionService", "AddInputOutputModule"):
+                {"message": "成功", "data": [
+                    {"identity": "mod1", "name": "GL20_1600END", "deviceMD5": "mod-md5", "diviceType": 3,
+                     "rootDeviceId": "mod1"}]},
+        })
+        res = D.add_io_module(client, "PLC_1", "GL20-1600END", 1)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["modules"][0]["identity"], "mod1")
+        self.assertEqual(res["modules"][0]["name"], "GL20_1600END")
+        req = [c for c in client.calls if c[1] == "AddInputOutputModule"][0][2]
+        self.assertEqual(req, {"plcName": "PLC_1", "iOTypeName": "GL20-1600END", "count": 1})
+        res = D.add_io_module(client, "PLC_1", "", 1)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+        res = D.add_io_module(client, "PLC_1", "GL20-1600END", 0)
+        self.assertFalse(res["ok"])
+
+    def test_delete_subdevice(self):
+        nodes = [{"identity": "mod1", "name": "GL20_1600END", "type": "Logic_HardwareDevice"}]
+
+        def get_hw(data):
+            return {"message": "成功", "data": [dict(n) for n in nodes]}
+
+        def del_sub(data):
+            nodes[:] = [n for n in nodes if n["identity"] != data["subDeviceEntityId"]]
+            return {"message": "成功", "data": True}
+
+        client = FakeClient({
+            (DEVICE, "GetDeviceItems"): {"message": "成功", "data": [
+                {"identity": "dev1", "name": "PLC_1", "deviceMD5": "md5-1", "diviceType": 1}]},
+            (LOGIC, "GetHardwareNodes"): get_hw,
+            (DEVICE, "DeleteSubDevice"): del_sub,
+        })
+        res = D.delete_subdevice(client, "PLC_1", "GL20_1600END")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["subdevice"]["identity"], "mod1")
+        self.assertEqual([c for c in client.calls if c[1] == "DeleteSubDevice"][0][2],
+                         {"subDeviceEntityId": "mod1"})
+        res = D.delete_subdevice(client, "PLC_1", "GL20_1600END")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+
     def test_module_info_node_lookup_and_all(self):
         client = make_client()
         res = D.module_info(client, "PLC_1", "Module_1")
@@ -180,6 +226,20 @@ class DeviceToolTests(unittest.TestCase):
         res = D.module_info(client, "PLC_1")
         self.assertTrue(res["ok"], res)
         self.assertEqual(len(res["modules"]), 2)
+
+        # same node appearing both top-level and under parent must be deduped
+        dup_client = FakeClient({
+            (DEVICE, "GetDeviceItems"): {"message": "成功", "data": [
+                {"identity": "dev1", "name": "PLC_1", "diviceType": 1}]},
+            (LOGIC, "GetHardwareNodes"): {"message": "成功", "data": [
+                {"identity": "bus", "name": "Inovance_Bus", "children": [
+                    {"identity": "m1", "name": "GL20_1600END"}]},
+                {"identity": "m1", "name": "GL20_1600END"}]},
+            (LOGIC, "GetModuleInfo"): {"message": "成功", "data": {"deviceInfo": {"deviceId": "m1"}}},
+        })
+        res = D.module_info(dup_client, "PLC_1")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(len(res["modules"]), 2)  # Inovance_Bus + one GL20_1600END (deduped)
 
         res = D.module_info(client, "PLC_1", "NoSuch")
         self.assertFalse(res["ok"])

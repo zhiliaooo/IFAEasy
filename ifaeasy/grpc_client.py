@@ -106,6 +106,12 @@ class ReflectiveClient:
             pass
 
     # ---- reflection descriptor loading ----
+    @staticmethod
+    def _norm_name(name):
+        while name.startswith(".Protos/"):
+            name = name[len(".Protos/"):]
+        return name
+
     def _collect(self, req):
         out = []
         for r in self._stub.ServerReflectionInfo(iter([req]), timeout=20):
@@ -113,8 +119,13 @@ class ReflectiveClient:
                 for b in r.file_descriptor_response.file_descriptor_proto:
                     fd = descriptor_pb2.FileDescriptorProto()
                     fd.ParseFromString(b)
-                    if fd.name not in self._fds:
-                        self._fds[fd.name] = fd
+                    name = self._norm_name(fd.name)
+                    deps = [self._norm_name(d) for d in fd.dependency]
+                    del fd.dependency[:]
+                    fd.dependency.extend(deps)
+                    fd.name = name
+                    if name not in self._fds:
+                        self._fds[name] = fd
                         out.append(fd)
             elif r.HasField("error_response"):
                 raise RuntimeError(r.error_response.error_message)
@@ -128,10 +139,12 @@ class ReflectiveClient:
         self._fetch_dependencies()
 
     def _fetch_file(self, name):
-        try:
-            self._collect(reflection_pb2.ServerReflectionRequest(file_by_filename=name))
-        except Exception:
-            pass
+        for candidate in (name, ".Protos/" + name):
+            try:
+                self._collect(reflection_pb2.ServerReflectionRequest(file_by_filename=candidate))
+                return
+            except Exception:
+                continue
 
     def _fetch_dependencies(self):
         for _ in range(50):
@@ -163,6 +176,25 @@ class ReflectiveClient:
 
     def _build_pool(self):
         pool = descriptor_pool.DescriptorPool()
+        # Preload well-known protos (reflection often does not serve them).
+        for modname in ("google.protobuf.timestamp_pb2", "google.protobuf.empty_pb2",
+                        "google.protobuf.wrappers_pb2", "google.protobuf.any_pb2",
+                        "google.protobuf.struct_pb2", "google.protobuf.duration_pb2",
+                        "google.protobuf.field_mask_pb2", "google.protobuf.source_context_pb2",
+                        "google.protobuf.type_pb2", "google.protobuf.api_pb2"):
+            try:
+                mod = __import__(modname, fromlist=["DESCRIPTOR"])
+                wfd = descriptor_pb2.FileDescriptorProto()
+                wfd.ParseFromString(mod.DESCRIPTOR.serialized_pb)
+                wname = self._norm_name(wfd.name)
+                wfd.name = wname
+                if wname not in self._fds:
+                    try:
+                        pool.Add(wfd)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
         pending = list(self._fds.values())
         for _ in range(60):
             rest = []
