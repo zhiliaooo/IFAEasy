@@ -226,6 +226,10 @@ tests/               # 76 个单元测试
 runtime/ runtime_pkgs/  # 离线 Python 运行时与第三方依赖
 ```
 
-## 说明
+## 更新记录
 
-- 本项目按现状提供，当前仓库尚未附带开源许可证文件；如需对外分发或商用，请先确认许可要求。
+版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
+
+## 许可证
+
+本项目基于 [MIT License](./LICENSE) 开源。

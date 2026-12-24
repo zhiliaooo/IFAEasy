@@ -1,0 +1,25 @@
+# 更新记录
+
+本项目的重要变更都记录在此文件。
+
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-25
+
+### 新增
+
+- 初始化 IFAEasy MCP 服务器（stdio JSON-RPC 2.0），项目按正常 Python MCP 工程组织。
+- 基础工具（15 个）：环境与工程管理、设备列表、HMI 视图树、PLC 逻辑节点树、编译与诊断消息、诊断日志、底层接口透传与元数据查询。
+- 复合工具（2 个）：
+  - `ifaeasy_export_st`：导出整台 PLC 的原生 ST 到本地 v2 布局文件树，生成 manifest 与基线快照。
+  - `ifaeasy_apply_st`：本地校验、工程漂移检测、按对象类型写回、编译校验，0 ERROR 才保存，失败自动回滚。
+- 原生 ST 布局拆装：声明与实现分离为 `.decl.st` / `.st`；Method / Action 平铺；DUT / GVL 只有 `.decl.st`。
+- Method 文本解析与写回：支持访问修饰、返回类型、变量组与修饰、变量文档注释及属性，写回走 `UpdateSTMethod`。
+- 运行时 gRPC 反射客户端：不再依赖静态 `schema_dump.json` 与 `protos/`。
+- 自带使用指引 skill：`skills/ifaeasy-st/SKILL.md`。
+- 内部调试 CLI：`python -m ifaeasy.cli export/apply`。
+- 运行日志与中性诊断报告：`logs/ifaeasy.log`、`logs/诊断报告.txt`。
+- 76 个离线单元测试，以及探针工程端到端验证（导出 → 修改 → 写回保存 → 重新导出核对 → 语法错误回滚 → 恢复无改动）。
+- 项目文档：`README.md`、本更新记录与 MIT 许可证。
