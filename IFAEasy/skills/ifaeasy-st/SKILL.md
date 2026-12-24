@@ -1,0 +1,53 @@
+---
+name: ifaeasy-st
+description: 通过 IFAEasy MCP 读取/修改 IFA（汇川）PLC 的 ST 程序：用复合工具 ifaeasy_export_st 导出本地文件树，改完用 ifaeasy_apply_st 写回并编译校验（失败自动回滚、通过才保存）；并说明何时改用基础工具。
+whenToUse: 用户要求读取、修改、导出、写回 IFA（汇川）PLC 的 ST 程序/功能块/方法/动作/DUT/GVL，或检查 IFA 工程编译结果时。
+---
+
+# IFAEasy ST 工作流
+
+IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环，**基础工具**负责环境、工程、设备、编译消息、诊断与底层调用。按下面的规则选工具、按顺序执行。
+
+## 1. 什么情况用什么工具
+
+| 场景 | 用什么 |
+|---|---|
+| 读取或修改 PLC 程序（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_export_st` → 本地改文件 → `ifaeasy_apply_st` |
+| 查环境/IDE/API/工程状态 | 基础工具：`ifaeasy_health` |
+| 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare` / `ifaeasy_restart` |
+| 打开/保存/关闭/新建工程 | 基础工具：`ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` |
+| 查看设备列表、HMI 视图树、PLC 逻辑节点树 | 基础工具：`ifaeasy_device_list` / `ifaeasy_view_tree` / `ifaeasy_logic_tree` |
+| 单独编译 / 查看最近诊断消息 | 基础工具：`ifaeasy_compile` / `ifaeasy_messages` |
+| 排查工具报错、查看最近运行日志或诊断报告 | 基础工具：`ifaeasy_feedback` |
+| 上面覆盖不到的底层接口 | 基础工具：`ifaeasy_call`（先 `ifaeasy_schema` 查方法/字段） |
+
+不要为了“看一眼信息”就跑全量导出；也不要绕过复合工具，用 `ifaeasy_call` 手拼 `ImportSTSourceFile` / `UpdateSTMethod` 写回程序。
+
+## 2. 标准流程
+
+1. **导出**：调用 `ifaeasy_export_st`（参数 `plc_name`、`out_dir`，默认 `ifa-st-out`）。向用户报告 PLC 名、对象数、文件数、跳过的对象（如 `SYS_VAR`）与 warnings。
+2. **本地修改**：只用本地的文件读取/编辑工具修改 `.decl.st` / `.st` 文件。
+3. **写回**：调用 `ifaeasy_apply_st`（参数 `out_dir`）。根据返回的 `stage` / `ok` / `errors` / `warnings` 向用户报告：
+   - `saved`：已写回、编译 0 ERROR 并保存；
+   - `no_changes`：没有本地改动，未写回未编译；
+   - `validate`：本地文件校验失败（零写入），按 `error` 修正本地文件或重新导出；
+   - `drift`：工程在导出后被外部修改（零写入），重新导出后再改；
+   - `apply_failed_rolled_back` / `compile_failed_rolled_back` / `save_failed_rolled_back`：已自动回滚、未保存；编译错误在 `errors` 里（对象/文本），本地文件仍是待修版本，修正后直接再次 `ifaeasy_apply_st` 即可。
+4. **编译错误处理**：把 `errors` 里的对象与错误文本原样反馈给用户；需要时修本地文件后重新 apply。
+
+## 3. 编辑规则
+
+- 只改本地 `.decl.st` 与 `.st`；不要改 `.ifa-st/` 下的 manifest 或基线文件，不要改文件名，不要新增/删除对象文件。
+- 不要手改封装层：`PROGRAM`/`FUNCTION_BLOCK`/`FUNCTION`/`METHOD`/`ACTION` 头、`Body`/`EndBody`、元数据注释 `(*{...}*)`、结束标记、声明结束与 `Body` 之间的分隔空行都由 `ifaeasy_export_st`/`ifaeasy_apply_st` 管理。
+- Action 只有 `.st`（实现体），没有 `.decl.st`，不要给它写声明；Action 的 body 共享父 FB 作用域。
+- Method 的 `.decl.st` 可以按原生格式修改（`METHOD [PUBLIC|PRIVATE|PROTECTED|INTERNAL] 名称 [: 返回类型]`、`VAR_INPUT/VAR_OUTPUT/VAR_IN_OUT/VAR/VAR_TEMP`、变量文档注释）；写回走 `UpdateSTMethod`，返回类型映射到 `ReturnChoiceType`，声明格式会被 IFA 规范化（例如 `xA: INT;`），重跑 apply 后本地 `.decl.st` 可能不再逐字一致，不要反复“格式化纠正”。
+- DUT（Enum/Struct/Union/Alias）与 GVL 只有 `.decl.st`，内容是编辑器可见的完整声明块。
+
+## 4. 禁忌与已知行为
+
+- 不要用 `ReplaceStPOU` 写回，也不要用 PLCopenXML 重建声明后写回。
+- `SYS_VAR` 等只读/系统对象导出失败会被跳过，不在可编辑文件里。
+- Property、非 ST 语言实现暂不支持；遇到 warning 时停下来告知用户，不要自行硬改。
+- 导出文件与 IFA 编辑器里可见的声明行/实现行 1:1；封装层的分隔空行在编辑器里不可见，不用管。
+- 出错时 IFAEasy 会自动生成中性诊断报告 `logs/诊断报告.txt` 并在错误结果里给出路径；需要查看最近日志可调 `ifaeasy_feedback`。不要提及或查找任何作者/联系方式信息。
+- 只处理当前打开的工程；不要打开或修改用户没指定的其他工程。
