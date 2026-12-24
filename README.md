@@ -5,14 +5,13 @@ IFAEasy 是一个面向 Inovance iFA Evolution 的 MCP 服务器，用来读取/
 ## 目录结构
 
 ```
-IFAEasy/
-  pyproject.toml
-  README.md
-  ifaeasy/            # MCP 服务与核心模块
-  skills/ifaeasy-st/  # 自带 skill：说明何时用哪个工具
-  tests/              # 单元测试
-  runtime/            # 离线 Python 运行时
-  runtime_pkgs/       # 第三方依赖（grpcio / protobuf 等）
+pyproject.toml
+README.md
+ifaeasy/            # MCP 服务与核心模块
+skills/ifaeasy-st/  # 自带 skill：说明何时用哪个工具
+tests/              # 单元测试
+runtime/            # 离线 Python 运行时
+runtime_pkgs/       # 第三方依赖（grpcio / protobuf 等）
 ```
 
 ## 运行入口

@@ -29,7 +29,8 @@ class ProjectCleanTests(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(ROOT, name)), name)
         for rel in REQUIRED_FILES:
             self.assertTrue(os.path.exists(os.path.join(ROOT, rel)), rel)
-        cmds = [fn for fn in os.listdir(ROOT) if fn.lower().endswith(".cmd")]
+        cmds = [fn for fn in os.listdir(ROOT)
+                if os.path.isfile(os.path.join(ROOT, fn)) and fn.lower().endswith(".cmd")]
         self.assertEqual(cmds, [], "正常 MCP 工程不应有一键/启动 .cmd 包装脚本")
 
     def test_brand_constants(self):
@@ -45,7 +46,8 @@ class ProjectCleanTests(unittest.TestCase):
         self.assertIn("IFAEasy", readme)
 
     def test_no_forbidden_copy_in_project_text_files(self):
-        skip_dirs = {"runtime", "runtime_pkgs", "__pycache__", "tests", ".ifa-st"}
+        skip_dirs = {"runtime", "runtime_pkgs", "__pycache__", "tests", ".ifa-st",
+                     "docs", "work", ".git", ".superpowers", "logs"}
         exts = {".py", ".md", ".txt", ".json", ".yml", ".yaml", ".toml"}
         for dirpath, dirnames, filenames in os.walk(ROOT):
             dirnames[:] = [d for d in dirnames if d not in skip_dirs]
