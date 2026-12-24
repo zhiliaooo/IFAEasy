@@ -19,7 +19,7 @@ FORBIDDEN = ["小文老师", "发给作者", "作者会据此", "反馈报告", 
 class ServerProtocolTests(unittest.TestCase):
     def test_initialize_reports_brand(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-        self.assertEqual(resp["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.0"})
+        self.assertEqual(resp["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.1"})
 
     def test_tools_list_contains_basic_and_no_old_names(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
