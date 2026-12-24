@@ -6,7 +6,7 @@ import tempfile
 
 from ifaeasy import st_layout as L, st_method as M
 from ifaeasy.compile_check import compile_and_check
-from ifaeasy.grpc_client import DEVICE, LOGIC, PROJECT
+from ifaeasy.grpc_client import DEVICE, EXT, LOGIC, PROJECT
 from ifaeasy.tool_result import tool_error, tool_ok
 
 SUPPORTED_TYPES = (L.CODE_TYPES | L.DECL_ONLY_TYPES | L.MEMBER_TYPES)
@@ -42,7 +42,38 @@ APPLY_ST_SPEC = {
     },
 }
 
-ST_TOOL_SPECS = [EXPORT_ST_SPEC, APPLY_ST_SPEC]
+CREATE_OBJECT_SPEC = {
+    "name": "ifaeasy_create_object",
+    "description": "在指定 PLC 的“编程”节点下新建程序对象：program / function_block / function / method / action / enum / struct / union / alias / global_vars_table。PRG/FB/FC/DUT/GVL 建在编程根下；method/action 需要 parent_name 指定父 FB 名称。创建后不自动保存工程，可调用 ifaeasy_project_save 或后续 ifaeasy_apply_st 成功时保存。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "object_type": {"type": "string", "description": "program | function_block | function | method | action | enum | struct | union | alias | global_vars_table（也接受 prg/fb/fc/gvl 简写）"},
+            "name": {"type": "string", "description": "新对象名称（不含空白和路径分隔符）"},
+            "plc_name": {"type": "string", "description": "PLC 设备名；工程只有一台时省略"},
+            "parent_name": {"type": "string", "description": "父 FB 名称（method/action 必填）"},
+            "return_type": {"type": "string", "description": "function 返回类型，默认 INT"},
+            "body": {"type": "string", "description": "可选初始 body 文本"},
+        },
+        "required": ["object_type", "name"],
+    },
+}
+
+ST_TOOL_SPECS = [EXPORT_ST_SPEC, APPLY_ST_SPEC, CREATE_OBJECT_SPEC]
+
+TYPE_ALIASES = {
+    "program": "program", "prg": "program",
+    "function_block": "function_block", "fb": "function_block", "functionblock": "function_block",
+    "function": "function", "fc": "function",
+    "method": "method",
+    "action": "action",
+    "enum": "enum",
+    "struct": "struct",
+    "union": "union",
+    "alias": "alias",
+    "global_vars_table": "global_vars_table", "gvl": "global_vars_table", "globals": "global_vars_table",
+}
+DUT_TYPES = {"enum": "Enum", "struct": "Struct", "union": "Union", "alias": "Alias"}
 
 
 def select_plc(client, plc_name=""):
@@ -472,6 +503,117 @@ def apply_st(client, out_dir="ifa-st-out"):
                          rolled_back=False, warnings=warnings)
 
 
+def _check_resp(resp):
+    code = resp.get("code")
+    if code not in (None, 0):
+        return None, resp.get("message") or ("接口返回错误码 %s" % code)
+    data = resp.get("data")
+    if data in (None, False, ""):
+        return None, resp.get("message") or "创建失败（接口返回为空）"
+    return data, None
+
+
+def _created_node_id(data):
+    if isinstance(data, dict):
+        return data.get("objGuid") or data.get("identity") or ""
+    if isinstance(data, str):
+        return data
+    return ""
+
+
+def _find_prog_id(client, plc_id):
+    top = client.call(LOGIC, "GetLogicChildrenNodes", {"deviceId": plc_id, "parentNodeId": plc_id})
+    prog = next((n for n in (top.get("data") or [])
+                 if n.get("type") == "Logic_ProgramManager" or n.get("name") == "编程"), None)
+    return prog.get("identity") if prog else None
+
+
+def create_object(client, object_type, name, plc_name="", parent_name="", return_type="", body=None):
+    raw_type = (object_type or "").strip().lower()
+    otype = TYPE_ALIASES.get(raw_type)
+    if not otype:
+        return {"ok": False, "stage": "validate",
+                "error": "不支持的对象类型: %s；可选：program/function_block/function/method/action/enum/struct/union/alias/global_vars_table" % object_type}
+    name = (name or "").strip() if isinstance(name, str) else ""
+    if not name or any(ch.isspace() or ch in "/\\" for ch in name):
+        return {"ok": False, "stage": "validate", "error": "对象名称无效（不能为空，也不能包含空白或路径分隔符）"}
+    try:
+        plc = select_plc(client, plc_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    plc_id = plc["id"]
+    plc_label = plc["name"]
+    try:
+        prog_id = _find_prog_id(client, plc_id)
+        if not prog_id:
+            return {"ok": False, "stage": "create", "error": "未找到“编程”节点"}
+        parent_id = None
+        if otype in ("method", "action"):
+            parent_name = (parent_name or "").strip()
+            if not parent_name:
+                return {"ok": False, "stage": "validate", "error": "%s 需要 parent_name 指定父 FB 名称" % otype}
+            ch = client.call(LOGIC, "GetLogicChildrenNodes", {"deviceId": plc_id, "parentNodeId": prog_id})
+            nodes = ch.get("data") or []
+            fb = next((n for n in nodes if n.get("name") == parent_name and n.get("type") == "Logic_FB"), None)
+            if not fb:
+                fbs = [n.get("name") for n in nodes if n.get("type") == "Logic_FB"]
+                return {"ok": False, "stage": "validate",
+                        "error": "未找到父 FB %s；可选 FB：%s" % (parent_name, ", ".join(fbs) or "(无)")}
+            parent_id = fb.get("identity")
+        if otype in ("program", "function_block"):
+            pou_type = "program" if otype == "program" else "FB"
+            resp = client.call(EXT, "CreateSTPOUByName", {"plcName": plc_label, "pouType": pou_type, "pouName": name})
+        elif otype == "function":
+            rtype = (return_type or "").strip() or "INT"
+            init_body = body if body else ("%s := 0;\n" % name)
+            resp = client.call(LOGIC, "CreateSTFunction", {
+                "deviceId": plc_id, "parentNodeId": prog_id,
+                "sTFunction": {"language": "sT", "type": "function", "body": init_body,
+                               "returnType": rtype,
+                               "programUnit": {"name": name, "programLanguage": "sT", "programType": "function"}},
+            })
+        elif otype == "method":
+            resp = client.call(LOGIC, "CreateSTMethod", {
+                "deviceId": plc_id, "parentId": parent_id,
+                "method": {"name": name, "identity": "", "parentIdentity": parent_id,
+                           "language": "sT", "access": "mPublic", "body": body or ""},
+            })
+        elif otype == "action":
+            resp = client.call(LOGIC, "CreateSTAction", {
+                "deviceId": plc_id, "parentId": parent_id,
+                "action": {"name": name, "identity": "", "parentIdentity": parent_id,
+                           "language": "sT", "body": body or ""},
+            })
+        elif otype in DUT_TYPES:
+            resp = client.call(EXT, "CreateDUTByName", {
+                "plcName": plc_label, "dutName": name, "dutType": DUT_TYPES[otype], "isAddMCPower": False})
+        elif otype == "global_vars_table":
+            resp = client.call(LOGIC, "CreateGlobalVarsTable", {
+                "deviceId": plc_id, "parentNodeId": prog_id,
+                "globalVarsTable": {"name": name, "variablesGroups": [], "varsGroupCount": 0},
+            })
+        else:
+            return {"ok": False, "stage": "validate", "error": "不支持的对象类型: %s" % otype}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    data, err = _check_resp(resp)
+    if err:
+        return {"ok": False, "stage": "create", "error": err}
+    node_id = _created_node_id(data)
+    if not node_id:
+        return {"ok": False, "stage": "create", "error": "创建成功但未返回对象 nodeId", "response": resp}
+    if otype in ("method", "action"):
+        path = "%s/编程/%s.%s" % (plc_label, parent_name, name)
+    else:
+        path = "%s/编程/%s" % (plc_label, name)
+    return {"ok": True, "stage": "created",
+            "object": {"name": name, "type": otype, "node_id": node_id, "path": path,
+                       "parent": parent_name or None},
+            "plc": plc, "saved": False}
+
+
 def handle_st_tool(name, args, client):
     args = args or {}
     if name == "ifaeasy_export_st":
@@ -479,5 +621,10 @@ def handle_st_tool(name, args, client):
         return tool_ok(res) if res.get("ok") else tool_error(res)
     if name == "ifaeasy_apply_st":
         res = apply_st(client, args.get("out_dir", "ifa-st-out"))
+        return tool_ok(res) if res.get("ok") else tool_error(res)
+    if name == "ifaeasy_create_object":
+        res = create_object(client, args.get("object_type", ""), args.get("name", ""),
+                            args.get("plc_name", ""), args.get("parent_name", ""),
+                            args.get("return_type", ""), args.get("body"))
         return tool_ok(res) if res.get("ok") else tool_error(res)
     return None

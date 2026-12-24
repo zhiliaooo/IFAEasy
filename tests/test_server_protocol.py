@@ -24,13 +24,14 @@ class ServerProtocolTests(unittest.TestCase):
     def test_tools_list_contains_basic_and_no_old_names(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         names = {t["name"] for t in resp["result"]["tools"]}
-        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), 18)
         self.assertTrue(all(n.startswith("ifaeasy_") for n in names))
         self.assertFalse(names & OLD_NAMES)
         self.assertIn("ifaeasy_feedback", names)
         self.assertIn("ifaeasy_view_tree", names)
         self.assertIn("ifaeasy_export_st", names)
         self.assertIn("ifaeasy_apply_st", names)
+        self.assertIn("ifaeasy_create_object", names)
 
     def test_unknown_method_returns_32601(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 3, "method": "nope", "params": {}})

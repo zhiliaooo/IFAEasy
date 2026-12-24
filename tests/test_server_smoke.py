@@ -10,7 +10,7 @@ EXPECTED = {
     "ifaeasy_project_save", "ifaeasy_project_close", "ifaeasy_project_create",
     "ifaeasy_device_list", "ifaeasy_view_tree", "ifaeasy_logic_tree", "ifaeasy_compile",
     "ifaeasy_messages", "ifaeasy_feedback", "ifaeasy_call", "ifaeasy_schema",
-    "ifaeasy_export_st", "ifaeasy_apply_st",
+    "ifaeasy_export_st", "ifaeasy_apply_st", "ifaeasy_create_object",
 }
 
 

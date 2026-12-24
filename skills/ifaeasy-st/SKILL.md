@@ -12,7 +12,8 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 
 | 场景 | 用什么 |
 |---|---|
-| 读取或修改 PLC 程序（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_export_st` → 本地改文件 → `ifaeasy_apply_st` |
+| 读取或修改已有 PLC 程序（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_export_st` → 本地改文件 → `ifaeasy_apply_st` |
+| 新建程序对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_create_object`（Method/Action 需 `parent_name` 指定父 FB；创建后不自动保存，用 `ifaeasy_project_save` 或后续 `ifaeasy_apply_st` 成功时保存；新对象内容用 export_st/apply_st 继续编辑） |
 | 查环境/IDE/API/工程状态 | 基础工具：`ifaeasy_health` |
 | 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare` / `ifaeasy_restart` |
 | 打开/保存/关闭/新建工程 | 基础工具：`ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` |

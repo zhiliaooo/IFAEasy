@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 复合工具 `ifaeasy_create_object`：支持在“编程”节点下新建 PRG、FB、FC、Method、Action、Enum、Struct、Union、Alias、GVL。
+
 ## [0.1.0] - 2026-12-25
 
 ### 新增
