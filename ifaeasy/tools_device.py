@@ -36,6 +36,14 @@ DEVICE_TOOL_SPECS = [
             "required": ["device_name"]},
     },
     {
+        "name": "ifaeasy_replace_device_type",
+        "description": "替换设备型号/类型（ReplaceDeviceType）：按目标类型名查询类型 MD5 并替换，保留现有程序/对象，通过设备列表回读 MD5 验证；不自动保存工程。",
+        "inputSchema": {"type": "object", "properties": {
+            "device_name": {"type": "string", "description": "要替换型号的设备名"},
+            "type_name": {"type": "string", "description": "目标控制器类型名，如 EVO523-0808TN(TP)；可先用 ifaeasy_device_types 查询"}},
+            "required": ["device_name", "type_name"]},
+    },
+    {
         "name": "ifaeasy_device_info",
         "description": "查询设备的硬件组态信息：设备信息、端口列表、协议列表、IP 配置、硬件节点树。",
         "inputSchema": {"type": "object", "properties": {
@@ -191,6 +199,52 @@ def delete_device(client, device_name):
             "saved": False}
 
 
+def replace_device_type(client, device_name, type_name):
+    type_name = (type_name or "").strip() if isinstance(type_name, str) else ""
+    if not type_name:
+        return {"ok": False, "stage": "validate", "error": "type_name 不能为空"}
+    try:
+        item, _ = _find_device(client, device_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    try:
+        tr = client.call(DEVICE, "GetAllControllerDeviceTypeInfos", {})
+        types, terr = _ok_data(tr)
+        if terr:
+            return {"ok": False, "stage": "query", "error": terr}
+        if not any(t.get("name") == type_name for t in (types or [])):
+            names = ", ".join(t.get("name", "") for t in (types or [])[:10])
+            return {"ok": False, "stage": "validate",
+                    "error": "未找到设备类型 %s（可先调用 ifaeasy_device_types 查询；示例：%s...）" % (type_name, names)}
+        mr = client.call(DEVICE, "GetMd5CodeByDeviceName", {"deviceModel": type_name, "deviceType": 1})
+        md5data, merr = _ok_data(mr)
+        if merr:
+            return {"ok": False, "stage": "query", "error": merr}
+        md5 = str(md5data).strip().strip('"')
+        if not md5:
+            return {"ok": False, "stage": "query", "error": "未获取到类型 MD5: %s" % type_name}
+        old_md5 = item.get("deviceMD5") or ""
+        if old_md5 == md5:
+            return {"ok": True, "stage": "unchanged", "device": {"identity": item["identity"], "name": item.get("name")},
+                    "warnings": ["设备已经是类型 %s（MD5 相同），无需替换" % type_name], "saved": False}
+        resp = client.call(DEVICE, "ReplaceDeviceType", {"deviceId": item["identity"], "deviceTypeMd5Code": md5})
+        after = _device_items(client)
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    cur = next((d for d in after if d.get("identity") == item["identity"]), None)
+    if not cur or cur.get("deviceMD5") != md5:
+        return {"ok": False, "stage": "replace",
+                "error": resp.get("message") if isinstance(resp, dict) else "替换设备类型失败",
+                "response": resp}
+    return {"ok": True, "stage": "replaced",
+            "device": {"identity": item["identity"], "name": item.get("name"),
+                       "old_md5": old_md5, "new_md5": md5, "type_name": type_name},
+            "saved": False,
+            "warnings": ["设备型号替换后请重新编译并检查硬件组态/地址映射；工程未自动保存"]}
+
+
 def _flatten_hw_nodes(nodes, out=None):
     out = out if out is not None else []
     for n in nodes or []:
@@ -294,6 +348,8 @@ def handle_device_tool(name, args, client):
         res = rename_device(client, args.get("device_name", ""), args.get("new_name", ""))
     elif name == "ifaeasy_delete_device":
         res = delete_device(client, args.get("device_name", ""))
+    elif name == "ifaeasy_replace_device_type":
+        res = replace_device_type(client, args.get("device_name", ""), args.get("type_name", ""))
     elif name == "ifaeasy_device_info":
         res = device_info(client, args.get("device_name", ""))
     elif name == "ifaeasy_module_info":

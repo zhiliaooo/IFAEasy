@@ -19,19 +19,19 @@ FORBIDDEN = ["小文老师", "发给作者", "作者会据此", "反馈报告", 
 class ServerProtocolTests(unittest.TestCase):
     def test_initialize_reports_brand(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-        self.assertEqual(resp["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.2"})
+        self.assertEqual(resp["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.3"})
 
     def test_tools_list_contains_basic_and_no_old_names(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         names = {t["name"] for t in resp["result"]["tools"]}
-        self.assertEqual(len(names), 27)
+        self.assertEqual(len(names), 28)
         self.assertTrue(all(n.startswith("ifaeasy_") for n in names))
         self.assertFalse(names & OLD_NAMES)
         for n in ("ifaeasy_feedback", "ifaeasy_view_tree", "ifaeasy_export_st", "ifaeasy_apply_st",
                   "ifaeasy_create_object", "ifaeasy_rename_object", "ifaeasy_rename_variable",
                   "ifaeasy_delete_object", "ifaeasy_device_types", "ifaeasy_create_device",
-                  "ifaeasy_rename_device", "ifaeasy_delete_device", "ifaeasy_device_info",
-                  "ifaeasy_module_info"):
+                  "ifaeasy_rename_device", "ifaeasy_delete_device", "ifaeasy_replace_device_type",
+                  "ifaeasy_device_info", "ifaeasy_module_info"):
             self.assertIn(n, names)
 
     def test_unknown_method_returns_32601(self):

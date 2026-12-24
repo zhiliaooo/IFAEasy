@@ -48,7 +48,8 @@ def _attach_diagnostic(res, tname, targs, err_text):
 NO_CLIENT_TOOLS = {"ifaeasy_health", "ifaeasy_prepare", "ifaeasy_restart", "ifaeasy_feedback"}
 DEVICE_TOOL_NAMES = {
     "ifaeasy_device_types", "ifaeasy_create_device", "ifaeasy_rename_device",
-    "ifaeasy_delete_device", "ifaeasy_device_info", "ifaeasy_module_info",
+    "ifaeasy_delete_device", "ifaeasy_replace_device_type",
+    "ifaeasy_device_info", "ifaeasy_module_info",
 }
 COMPOSITE_TOOLS = {"ifaeasy_export_st", "ifaeasy_apply_st"} | DEVICE_TOOL_NAMES
 

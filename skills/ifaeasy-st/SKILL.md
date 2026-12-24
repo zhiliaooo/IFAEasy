@@ -19,6 +19,7 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 | 删除程序对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_delete_object`（FB 带 Method/Action 时用 `recursive=true`；不自动保存） |
 | 添加设备（PLC/控制器） | 先用 `ifaeasy_device_types` 查询类型与版本，再调用 `ifaeasy_create_device`（不自动保存） |
 | 重命名/删除设备 | `ifaeasy_rename_device` / `ifaeasy_delete_device`（通过设备列表回读验证；不自动保存） |
+| 替换设备型号/类型（如 EVO410 → EVO523） | `ifaeasy_replace_device_type`（先用 `ifaeasy_device_types` 查目标类型；保留现有程序/对象；替换后建议重新编译并检查组态；不自动保存） |
 | 查看设备组态（端口、协议、IP、硬件节点） | `ifaeasy_device_info` |
 | 查看硬件节点/模块详情（属性、参数、变量映射） | `ifaeasy_module_info` |
 | 查环境/IDE/API/工程状态 | 基础工具：`ifaeasy_health` |

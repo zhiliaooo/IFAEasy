@@ -43,12 +43,27 @@ def make_client():
         items[:] = [it for it in items if it["identity"] != data["deviceId"]]
         return {"message": "成功", "data": True}
 
+    def md5_by_model(data):
+        if data["deviceModel"] == "EVO410-A12P16(N16)":
+            return {"message": "成功", "data": '"md5-1"'}
+        if data["deviceModel"] == "EVO523-0808TN(TP)":
+            return {"message": "成功", "data": '"md5-2"'}
+        return {"code": 10038, "message": "获取Md5码失败！"}
+
+    def replace_type(data):
+        for it in items:
+            if it["identity"] == data["deviceId"]:
+                it["deviceMD5"] = data["deviceTypeMd5Code"]
+        return {"message": "成功", "data": True}
+
     handlers = {
         (DEVICE, "GetDeviceItems"): get_items,
         (DEVICE, "GetAllControllerDeviceTypeInfos"): {"message": "成功", "data": TYPES},
         (DEVICE, "CreateDeviceByTypeName"): create,
         (DEVICE, "RenameDevice"): rename,
         (DEVICE, "DeleteDevice"): delete,
+        (DEVICE, "GetMd5CodeByDeviceName"): md5_by_model,
+        (DEVICE, "ReplaceDeviceType"): replace_type,
         (DEVICE, "GetDevicePortItems"): {"message": "成功", "data": [
             {"portName": "LAN1", "portID": "port-lan1", "portType": 196608}]},
         (DEVICE, "GetDeviceProtocolItems"): {"message": "成功"},
@@ -126,6 +141,24 @@ class DeviceToolTests(unittest.TestCase):
         res = D.delete_device(client, "PLC_1")
         self.assertFalse(res["ok"])
         self.assertEqual(res["stage"], "validate")
+
+    def test_replace_device_type(self):
+        client = make_client()
+        res = D.replace_device_type(client, "PLC_1", "EVO523-0808TN(TP)")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["stage"], "replaced")
+        self.assertEqual(res["device"]["old_md5"], "md5-1")
+        self.assertEqual(res["device"]["new_md5"], "md5-2")
+        rr = [c for c in client.calls if c[1] == "ReplaceDeviceType"][0][2]
+        self.assertEqual(rr, {"deviceId": "dev1", "deviceTypeMd5Code": "md5-2"})
+        # already same type
+        res2 = D.replace_device_type(client, "PLC_1", "EVO523-0808TN(TP)")
+        self.assertTrue(res2["ok"])
+        self.assertEqual(res2["stage"], "unchanged")
+        # unknown type
+        res3 = D.replace_device_type(client, "PLC_1", "NOPE")
+        self.assertFalse(res3["ok"])
+        self.assertEqual(res3["stage"], "validate")
 
     def test_device_info_collects_ports_ip_and_hardware(self):
         client = make_client()
