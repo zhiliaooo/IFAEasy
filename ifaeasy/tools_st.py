@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Composite ST workflow tools: ifaeasy_export_st and ifaeasy_apply_st."""
+"""Composite ST workflow tools: export/apply/create/rename/delete."""
+import copy
 import os
 import shutil
 import tempfile
@@ -59,7 +60,57 @@ CREATE_OBJECT_SPEC = {
     },
 }
 
-ST_TOOL_SPECS = [EXPORT_ST_SPEC, APPLY_ST_SPEC, CREATE_OBJECT_SPEC]
+RENAME_OBJECT_SPEC = {
+    "name": "ifaeasy_rename_object",
+    "description": "重命名已有程序对象（program / function_block / function / method / action / enum / struct / union / alias / global_vars_table），引用更新语义与 IFA 一致：Method/Action/FB/Struct/Enum 等由 IFA 原生接口自动更新调用处；创建/重命名后不自动保存工程。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "object_type": {"type": "string", "description": "对象类型（同 ifaeasy_create_object）"},
+            "name": {"type": "string", "description": "当前名称"},
+            "new_name": {"type": "string", "description": "新名称"},
+            "plc_name": {"type": "string", "description": "PLC 设备名；单台可省略"},
+            "parent_name": {"type": "string", "description": "父 FB 名称（method/action 必填）"},
+        },
+        "required": ["object_type", "name", "new_name"],
+    },
+}
+
+RENAME_VARIABLE_SPEC = {
+    "name": "ifaeasy_rename_variable",
+    "description": "重命名变量并同步更新所有引用该变量的 ST 文本（跳过注释/字符串；改写后会做词法替换）。支持全局变量表(GVL) 与 POU/Method 的声明变量；对象重命名请用 ifaeasy_rename_object。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "old_name": {"type": "string", "description": "当前变量名"},
+            "new_name": {"type": "string", "description": "新变量名"},
+            "container_type": {"type": "string", "description": "global_vars_table | program | function_block | function | method（也接受 gvl/prg/fb/fc）"},
+            "container_name": {"type": "string", "description": "变量所在对象名称（GVL 名 / POU 名 / Method 名）"},
+            "parent_name": {"type": "string", "description": "父 FB 名称（container_type=method 时必填）"},
+            "plc_name": {"type": "string", "description": "PLC 设备名；单台可省略"},
+        },
+        "required": ["old_name", "new_name", "container_type", "container_name"],
+    },
+}
+
+DELETE_OBJECT_SPEC = {
+    "name": "ifaeasy_delete_object",
+    "description": "删除已有程序对象（program / function_block / function / method / action / enum / struct / union / alias / global_vars_table）。删除带成员的 FB 需要 recursive=true（会先删 Method/Action 再删 FB）；删除后不自动保存工程。",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "object_type": {"type": "string", "description": "对象类型（同 ifaeasy_create_object）"},
+            "name": {"type": "string", "description": "对象名称"},
+            "plc_name": {"type": "string", "description": "PLC 设备名；单台可省略"},
+            "parent_name": {"type": "string", "description": "父 FB 名称（method/action 必填）"},
+            "recursive": {"type": "boolean", "description": "删除带 Method/Action 的 FB 时是否递归删除成员，默认 false"},
+        },
+        "required": ["object_type", "name"],
+    },
+}
+
+ST_TOOL_SPECS = [EXPORT_ST_SPEC, APPLY_ST_SPEC, CREATE_OBJECT_SPEC,
+                 RENAME_OBJECT_SPEC, RENAME_VARIABLE_SPEC, DELETE_OBJECT_SPEC]
 
 TYPE_ALIASES = {
     "program": "program", "prg": "program",
@@ -614,6 +665,457 @@ def create_object(client, object_type, name, plc_name="", parent_name="", return
             "plc": plc, "saved": False}
 
 
+OBJECT_NODE_TYPES = {
+    "program": "Logic_PRG", "function_block": "Logic_FB", "function": "Logic_FUN",
+    "method": "Logic_POU_Method", "action": "Logic_POU_Action",
+    "enum": "Logic_Enum", "struct": "Logic_Struct", "union": "Logic_Union",
+    "alias": "Logic_Alias", "global_vars_table": "Logic_GV",
+}
+
+
+def _walk_tree(client, plc_id, plc_label):
+    prog_id = _find_prog_id(client, plc_id)
+    if not prog_id:
+        raise ValueError("未找到“编程”节点")
+    out = []
+
+    def walk(parent_id, folder_parts, parent_fb=None):
+        nodes = client.call(LOGIC, "GetLogicChildrenNodes",
+                            {"deviceId": plc_id, "parentNodeId": parent_id}).get("data") or []
+        for n in nodes:
+            ntype = n.get("type") or ""
+            name = n.get("name") or ""
+            nid = n.get("identity") or ""
+            if ntype == "Logic_Folder":
+                walk(nid, folder_parts + [name], None)
+                continue
+            if ntype in OBJECT_NODE_TYPES.values():
+                entry = {"name": name, "type": ntype, "node_id": nid,
+                         "parent_fb": parent_fb, "folder_parts": list(folder_parts)}
+                if ntype == "Logic_POU_Method" or ntype == "Logic_POU_Action":
+                    entry["path"] = "/".join(folder_parts) + "." + name
+                else:
+                    entry["path"] = "/".join(folder_parts + [name])
+                out.append(entry)
+                if ntype == "Logic_FB":
+                    walk(nid, folder_parts + [name], name)
+
+    walk(prog_id, [plc_label, "编程"])
+    return out
+
+
+def _find_node(client, plc_id, plc_label, otype, name, parent_name=None):
+    ntype = OBJECT_NODE_TYPES[otype]
+    nodes = _walk_tree(client, plc_id, plc_label)
+    matches = [n for n in nodes if n["type"] == ntype and n["name"] == name]
+    if otype in ("method", "action"):
+        if not parent_name:
+            raise ValueError("%s 需要 parent_name 指定父 FB 名称" % otype)
+        matches = [n for n in matches if n["parent_fb"] == parent_name]
+        if not matches:
+            fbs = sorted({n["parent_fb"] for n in nodes if n["type"] == ntype and n["parent_fb"]})
+            raise ValueError("未找到 %s.%s；可选：%s" % (parent_name, name, ", ".join(fbs) or "(无)"))
+    if not matches:
+        raise ValueError("未找到对象 %s (%s)" % (name, otype))
+    if len(matches) > 1:
+        raise ValueError("找到多个同名对象 %s (%s)：%s" % (name, otype, ", ".join(m["path"] for m in matches)))
+    return matches[0]
+
+
+def _validate_new_name(name):
+    if not isinstance(name, str) or not name.strip():
+        return None, "名称不能为空"
+    name = name.strip()
+    if any(ch.isspace() or ch in "/\\" for ch in name):
+        return None, "名称不能包含空白或路径分隔符"
+    return name, None
+
+
+def rename_object(client, object_type, name, new_name, plc_name="", parent_name=""):
+    otype = TYPE_ALIASES.get((object_type or "").strip().lower())
+    if not otype:
+        return {"ok": False, "stage": "validate", "error": "不支持的对象类型: %s" % object_type}
+    new_name, err = _validate_new_name(new_name)
+    if err:
+        return {"ok": False, "stage": "validate", "error": err}
+    try:
+        plc = select_plc(client, plc_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    try:
+        node = _find_node(client, plc["id"], plc["name"], otype, name, parent_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    nid = node["node_id"]
+    try:
+        if otype == "program":
+            resp = client.call(LOGIC, "GetSTProgram", {"deviceId": plc["id"], "nodeId": nid})
+            data = copy.deepcopy(resp.get("data"))
+            if not isinstance(data, dict):
+                return {"ok": False, "stage": "validate", "error": "无法读取 Program: %s" % name}
+            data.setdefault("programUnit", {})["name"] = new_name
+            ur = client.call(LOGIC, "UpdateSTProgram", {"deviceId": plc["id"], "nodeId": nid, "sTProgramUnit": data})
+        elif otype == "function_block":
+            resp = client.call(LOGIC, "GetSTFunctionBlock", {"deviceId": plc["id"], "nodeId": nid})
+            data = copy.deepcopy(resp.get("data"))
+            if not isinstance(data, dict):
+                return {"ok": False, "stage": "validate", "error": "无法读取 FunctionBlock: %s" % name}
+            data.setdefault("programUnit", {})["name"] = new_name
+            ur = client.call(LOGIC, "UpdateSTFunctionBlock", {"deviceId": plc["id"], "nodeId": nid, "sTFunctionBlock": data})
+        elif otype == "function":
+            resp = client.call(LOGIC, "GetSTFunction", {"deviceId": plc["id"], "nodeId": nid})
+            data = copy.deepcopy(resp.get("data"))
+            if not isinstance(data, dict):
+                return {"ok": False, "stage": "validate", "error": "无法读取 Function: %s" % name}
+            data.setdefault("programUnit", {})["name"] = new_name
+            ur = client.call(LOGIC, "UpdateSTFunction", {"deviceId": plc["id"], "nodeId": nid, "sTFunction": data})
+        elif otype == "method":
+            resp = client.call(LOGIC, "GetSTMethod", {"deviceId": plc["id"], "nodeId": nid})
+            data = copy.deepcopy(resp.get("data"))
+            if not isinstance(data, dict):
+                return {"ok": False, "stage": "validate", "error": "无法读取 Method: %s" % name}
+            data["name"] = new_name
+            ur = client.call(LOGIC, "UpdateSTMethod", {"deviceId": plc["id"], "nodeId": nid, "method": data})
+        elif otype == "action":
+            resp = client.call(LOGIC, "GetSTAction", {"deviceId": plc["id"], "nodeId": nid})
+            data = copy.deepcopy(resp.get("data"))
+            if not isinstance(data, dict):
+                return {"ok": False, "stage": "validate", "error": "无法读取 Action: %s" % name}
+            data["name"] = new_name
+            ur = client.call(LOGIC, "UpdateSTAction", {"deviceId": plc["id"], "nodeId": nid, "action": data})
+        elif otype in DUT_TYPES:
+            get_m = {"enum": "GetEnumType", "struct": "GetStructType", "union": "GetUnionType", "alias": "GetAliasType"}[otype]
+            upd_m = {"enum": "UpdateEnumType", "struct": "UpdateStructType", "union": "UpdateUnionType", "alias": "UpdateAliasType"}[otype]
+            field = {"enum": "enumType", "struct": "structType", "union": "unionType", "alias": "aliasType"}[otype]
+            resp = client.call(LOGIC, get_m, {"deviceId": plc["id"], "nodeId": nid})
+            data = copy.deepcopy(resp.get("data"))
+            if not isinstance(data, dict):
+                return {"ok": False, "stage": "validate", "error": "无法读取 DUT: %s" % name}
+            data["name"] = new_name
+            ur = client.call(LOGIC, upd_m, {"deviceId": plc["id"], "nodeId": nid, field: data})
+        else:  # global_vars_table
+            resp = client.call(LOGIC, "GetGlobalVarsTable", {"deviceId": plc["id"], "nodeId": nid})
+            data = copy.deepcopy(resp.get("data"))
+            if not isinstance(data, dict):
+                return {"ok": False, "stage": "validate", "error": "无法读取 GVL: %s" % name}
+            data["name"] = new_name
+            ur = client.call(LOGIC, "UpdateGlobalVarsTable", {"deviceId": plc["id"], "nodeId": nid, "globalVarsTable": data})
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    uerr = _check_update_resp(ur)
+    if uerr:
+        return {"ok": False, "stage": "rename", "error": uerr}
+    if otype in ("method", "action"):
+        new_path = "/".join(node["folder_parts"]) + "." + new_name
+    else:
+        new_path = "/".join(node["folder_parts"] + [new_name])
+    return {"ok": True, "stage": "renamed",
+            "object": {"old_name": name, "name": new_name, "type": otype, "node_id": nid,
+                       "old_path": node["path"], "path": new_path},
+            "plc": plc, "saved": False,
+            "warnings": ["对象重命名后的引用更新由 IFA 原生接口处理（Method/Action/FB/FC/Struct/Enum 等已验证会自动更新调用处）"]}
+
+
+def _check_update_resp(resp):
+    if not isinstance(resp, dict):
+        return "接口未返回有效结果"
+    code = resp.get("code")
+    if code not in (None, 0):
+        return resp.get("message") or ("接口返回错误码 %s" % code)
+    if resp.get("data") is False:
+        return resp.get("message") or "接口返回失败"
+    msg = str(resp.get("message") or "")
+    if "失败" in msg or "无效" in msg:
+        return msg
+    return None
+
+
+def _is_ident_char(ch):
+    return ch.isalnum() or ch == "_"
+
+
+def _replace_ident(text, old, new):
+    """Lexically replace identifier tokens, skipping comments and strings and .member accesses."""
+    out = []
+    i = 0
+    n = len(text)
+    prev_nonspace = ""
+    while i < n:
+        c = text[i]
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            if j < 0:
+                j = n
+            chunk = text[i:j]
+            out.append(chunk)
+            prev_nonspace = chunk.rstrip()[-1] if chunk.rstrip() else prev_nonspace
+            i = j
+            continue
+        if c == "(" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*)", i + 2)
+            j = n if j < 0 else j + 2
+            chunk = text[i:j]
+            out.append(chunk)
+            prev_nonspace = chunk.rstrip()[-1] if chunk.rstrip() else prev_nonspace
+            i = j
+            continue
+        if c in ("'", '"'):
+            q = c
+            j = i + 1
+            while j < n:
+                if text[j] == q:
+                    if q == "'" and j + 1 < n and text[j + 1] == "'":
+                        j += 2
+                        continue
+                    j += 1
+                    break
+                j += 1
+            chunk = text[i:j]
+            out.append(chunk)
+            prev_nonspace = chunk[-1] if chunk else prev_nonspace
+            i = j
+            continue
+        if _is_ident_char(c) and not c.isdigit():
+            j = i + 1
+            while j < n and _is_ident_char(text[j]):
+                j += 1
+            tok = text[i:j]
+            if tok == old and prev_nonspace != ".":
+                out.append(new)
+            else:
+                out.append(tok)
+            prev_nonspace = tok[-1]
+            i = j
+            continue
+        out.append(c)
+        if not c.isspace():
+            prev_nonspace = c
+        i += 1
+    return "".join(out)
+
+
+def _get_pou_data(client, plc_id, otype, node_id):
+    m = {"program": "GetSTProgram", "function_block": "GetSTFunctionBlock", "function": "GetSTFunction"}[otype]
+    resp = client.call(LOGIC, m, {"deviceId": plc_id, "nodeId": node_id})
+    return resp.get("data") if isinstance(resp.get("data"), dict) else None
+
+
+def _has_var_in_groups(groups, name):
+    for g in groups or []:
+        for v in g.get("variables") or []:
+            if v.get("name") == name:
+                return True
+    return False
+
+
+def _rename_in_native(client, plc_id, node_id, old, new):
+    resp = client.call(LOGIC, "ExportSTSourceFile", {"deviceId": plc_id, "nodeId": node_id}, timeout=60.0)
+    text = resp.get("data")
+    if not isinstance(text, str):
+        raise RuntimeError("无法导出对象文本")
+    new_text = _replace_ident(text, old, new)
+    if new_text == text:
+        return False
+    ir = client.call(LOGIC, "ImportSTSourceFile", {"deviceId": plc_id, "nodeId": node_id, "stString": new_text})
+    err = _check_update_resp(ir)
+    if err:
+        raise RuntimeError("ImportSTSourceFile 失败: %s" % err)
+    return True
+
+
+def _rename_fb_members(client, plc_id, plc_label, fb_name, fb_id, old, new, warnings, updated):
+    nodes = client.call(LOGIC, "GetLogicChildrenNodes", {"deviceId": plc_id, "parentNodeId": fb_id}).get("data") or []
+    for n in nodes:
+        ntype = n.get("type")
+        nid = n.get("identity")
+        nm = n.get("name") or ""
+        path = "%s/编程/%s.%s" % (plc_label, fb_name, nm)
+        if ntype == "Logic_POU_Method":
+            mresp = client.call(LOGIC, "GetSTMethod", {"deviceId": plc_id, "nodeId": nid})
+            mdata = copy.deepcopy(mresp.get("data"))
+            if not isinstance(mdata, dict):
+                continue
+            if _has_var_in_groups(mdata.get("variablesGroups"), old):
+                warnings.append("跳过 Method %s（存在同名局部变量，已跳过词法替换）" % path)
+                continue
+            body = mdata.get("body") or ""
+            nb = _replace_ident(body, old, new)
+            if nb != body:
+                mdata["body"] = nb
+                ur = client.call(LOGIC, "UpdateSTMethod", {"deviceId": plc_id, "nodeId": nid, "method": mdata})
+                err = _check_update_resp(ur)
+                if err:
+                    warnings.append("更新 Method %s 失败: %s" % (path, err))
+                else:
+                    updated.append(path)
+        elif ntype == "Logic_POU_Action":
+            try:
+                if _rename_in_native(client, plc_id, nid, old, new):
+                    updated.append(path)
+            except Exception as e:
+                warnings.append("更新 Action %s 失败: %s" % (path, e))
+        else:
+            continue
+
+
+def rename_variable(client, old_name, new_name, container_type, container_name, plc_name="", parent_name=""):
+    old_name, err = _validate_new_name(old_name)
+    if err:
+        return {"ok": False, "stage": "validate", "error": "原变量名: " + err}
+    new_name, err = _validate_new_name(new_name)
+    if err:
+        return {"ok": False, "stage": "validate", "error": "新变量名: " + err}
+    if old_name == new_name:
+        return {"ok": False, "stage": "validate", "error": "新旧变量名相同"}
+    ctype = TYPE_ALIASES.get((container_type or "").strip().lower())
+    if ctype not in ("global_vars_table", "program", "function_block", "function", "method"):
+        return {"ok": False, "stage": "validate",
+                "error": "不支持的容器类型: %s；可选 global_vars_table/program/function_block/function/method" % container_type}
+    try:
+        plc = select_plc(client, plc_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    try:
+        node = _find_node(client, plc["id"], plc["name"], ctype, container_name, parent_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    plc_id, plc_label = plc["id"], plc["name"]
+    nid = node["node_id"]
+    updated = []
+    warnings = []
+    try:
+        if ctype == "global_vars_table":
+            gg = client.call(LOGIC, "GetGlobalVarsTable", {"deviceId": plc_id, "nodeId": nid})
+            gdata = gg.get("data")
+            if not isinstance(gdata, dict) or not _has_var_in_groups(gdata.get("variablesGroups"), old_name):
+                return {"ok": False, "stage": "validate",
+                        "error": "GVL %s 中未找到变量 %s" % (container_name, old_name)}
+            if _rename_in_native(client, plc_id, nid, old_name, new_name):
+                updated.append(node["path"])
+            for entry in _walk_tree(client, plc_id, plc_label):
+                if entry["node_id"] == nid:
+                    continue
+                et = entry["type"]
+                if et not in ("Logic_PRG", "Logic_FB", "Logic_FUN", "Logic_POU_Method", "Logic_POU_Action"):
+                    continue
+                eid = entry["node_id"]
+                if et == "Logic_POU_Method":
+                    mresp = client.call(LOGIC, "GetSTMethod", {"deviceId": plc_id, "nodeId": eid})
+                    mdata = copy.deepcopy(mresp.get("data"))
+                    if not isinstance(mdata, dict):
+                        continue
+                    if _has_var_in_groups(mdata.get("variablesGroups"), old_name):
+                        warnings.append("跳过 Method %s（存在同名局部变量）" % entry["path"])
+                        continue
+                    body = mdata.get("body") or ""
+                    nb = _replace_ident(body, old_name, new_name)
+                    if nb != body:
+                        mdata["body"] = nb
+                        ur = client.call(LOGIC, "UpdateSTMethod", {"deviceId": plc_id, "nodeId": eid, "method": mdata})
+                        uerr = _check_update_resp(ur)
+                        if uerr:
+                            warnings.append("更新 %s 失败: %s" % (entry["path"], uerr))
+                        else:
+                            updated.append(entry["path"])
+                elif et in ("Logic_PRG", "Logic_FB", "Logic_FUN"):
+                    pdata = _get_pou_data(client, plc_id,
+                                          {"Logic_PRG": "program", "Logic_FB": "function_block", "Logic_FUN": "function"}[et], eid)
+                    if pdata and _has_var_in_groups((pdata.get("programUnit") or {}).get("variablesGroups"), old_name):
+                        warnings.append("跳过 %s（存在同名局部变量）" % entry["path"])
+                        continue
+                    if _rename_in_native(client, plc_id, eid, old_name, new_name):
+                        updated.append(entry["path"])
+                else:
+                    if _rename_in_native(client, plc_id, eid, old_name, new_name):
+                        updated.append(entry["path"])
+        elif ctype == "method":
+            mresp = client.call(LOGIC, "GetSTMethod", {"deviceId": plc_id, "nodeId": nid})
+            mdata = copy.deepcopy(mresp.get("data"))
+            if not isinstance(mdata, dict) or not _has_var_in_groups(mdata.get("variablesGroups"), old_name):
+                return {"ok": False, "stage": "validate",
+                        "error": "Method %s 中未找到变量 %s" % (container_name, old_name)}
+            for g in mdata.get("variablesGroups") or []:
+                for v in g.get("variables") or []:
+                    if v.get("name") == old_name:
+                        v["name"] = new_name
+            body = mdata.get("body") or ""
+            mdata["body"] = _replace_ident(body, old_name, new_name)
+            ur = client.call(LOGIC, "UpdateSTMethod", {"deviceId": plc_id, "nodeId": nid, "method": mdata})
+            uerr = _check_update_resp(ur)
+            if uerr:
+                return {"ok": False, "stage": "rename", "error": uerr}
+            updated.append(node["path"])
+        else:  # program / function_block / function
+            pdata = _get_pou_data(client, plc_id, ctype, nid)
+            if not pdata or not _has_var_in_groups((pdata.get("programUnit") or {}).get("variablesGroups"), old_name):
+                return {"ok": False, "stage": "validate",
+                        "error": "%s %s 中未找到变量 %s" % (ctype, container_name, old_name)}
+            if _rename_in_native(client, plc_id, nid, old_name, new_name):
+                updated.append(node["path"])
+            if ctype == "function_block":
+                _rename_fb_members(client, plc_id, plc_label, container_name, nid,
+                                   old_name, new_name, warnings, updated)
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    return {"ok": True, "stage": "renamed",
+            "variable": {"old_name": old_name, "new_name": new_name,
+                         "container_type": ctype, "container_name": container_name},
+            "updated": updated, "warnings": warnings, "plc": plc, "saved": False}
+
+
+def delete_object(client, object_type, name, plc_name="", parent_name="", recursive=False):
+    otype = TYPE_ALIASES.get((object_type or "").strip().lower())
+    if not otype:
+        return {"ok": False, "stage": "validate", "error": "不支持的对象类型: %s" % object_type}
+    try:
+        plc = select_plc(client, plc_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    try:
+        node = _find_node(client, plc["id"], plc["name"], otype, name, parent_name)
+    except ValueError as e:
+        return {"ok": False, "stage": "validate", "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e)}
+    plc_id = plc["id"]
+    deleted = []
+    try:
+        if node["type"] == "Logic_FB":
+            children = client.call(LOGIC, "GetLogicChildrenNodes",
+                                   {"deviceId": plc_id, "parentNodeId": node["node_id"]}).get("data") or []
+            if children and not recursive:
+                names = [c.get("name") for c in children]
+                return {"ok": False, "stage": "validate",
+                        "error": "FB %s 下还有成员 %s；请先删除成员或传 recursive=true" % (name, ", ".join(names))}
+            for ch in children if recursive else []:
+                cid = ch.get("identity")
+                cresp = client.call(LOGIC, "DeleteLogicNode", {"deviceId": plc_id, "nodeId": cid})
+                cerr = _check_update_resp(cresp)
+                if cerr:
+                    return {"ok": False, "stage": "delete",
+                            "error": "删除成员 %s 失败: %s" % (ch.get("name"), cerr),
+                            "deleted": deleted}
+                deleted.append({"name": ch.get("name"), "type": ch.get("type"), "node_id": cid})
+        resp = client.call(LOGIC, "DeleteLogicNode", {"deviceId": plc_id, "nodeId": node["node_id"]})
+        err = _check_update_resp(resp)
+        if err:
+            return {"ok": False, "stage": "delete", "error": err, "deleted": deleted}
+        deleted.append({"name": name, "type": node["type"], "node_id": node["node_id"]})
+    except Exception as e:
+        return {"ok": False, "stage": "connection", "error": str(e), "deleted": deleted}
+    return {"ok": True, "stage": "deleted", "deleted": deleted, "plc": plc, "saved": False}
+
+
 def handle_st_tool(name, args, client):
     args = args or {}
     if name == "ifaeasy_export_st":
@@ -626,5 +1128,20 @@ def handle_st_tool(name, args, client):
         res = create_object(client, args.get("object_type", ""), args.get("name", ""),
                             args.get("plc_name", ""), args.get("parent_name", ""),
                             args.get("return_type", ""), args.get("body"))
+        return tool_ok(res) if res.get("ok") else tool_error(res)
+    if name == "ifaeasy_rename_object":
+        res = rename_object(client, args.get("object_type", ""), args.get("name", ""),
+                            args.get("new_name", ""), args.get("plc_name", ""),
+                            args.get("parent_name", ""))
+        return tool_ok(res) if res.get("ok") else tool_error(res)
+    if name == "ifaeasy_rename_variable":
+        res = rename_variable(client, args.get("old_name", ""), args.get("new_name", ""),
+                              args.get("container_type", ""), args.get("container_name", ""),
+                              args.get("plc_name", ""), args.get("parent_name", ""))
+        return tool_ok(res) if res.get("ok") else tool_error(res)
+    if name == "ifaeasy_delete_object":
+        res = delete_object(client, args.get("object_type", ""), args.get("name", ""),
+                            args.get("plc_name", ""), args.get("parent_name", ""),
+                            args.get("recursive", False))
         return tool_ok(res) if res.get("ok") else tool_error(res)
     return None

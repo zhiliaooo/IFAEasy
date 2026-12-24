@@ -9,6 +9,9 @@
 ### 新增
 
 - 复合工具 `ifaeasy_create_object`：支持在“编程”节点下新建 PRG、FB、FC、Method、Action、Enum、Struct、Union、Alias、GVL。
+- 复合工具 `ifaeasy_rename_object`：重命名程序对象，Method/Action/FB/FC/DUT 等引用由 IFA 原生接口自动更新。
+- 复合工具 `ifaeasy_rename_variable`：重命名 GVL/POU/Method 变量，并同步更新 ST 引用。
+- 复合工具 `ifaeasy_delete_object`：删除程序对象，FB 带成员时支持 `recursive=true` 递归删除成员。
 
 ## [0.1.0] - 2026-12-25
 

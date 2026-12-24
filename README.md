@@ -11,8 +11,8 @@ IFAEasy 是一个面向 Inovance iFA Evolution 的 MCP 服务器，用来读取�
 - **原生 ST 往返**：导出、写回都使用 IFA 原生 ST 文本，声明区与实现区分别保存为 `.decl.st` / `.st`，与编辑器可见内容 1:1。
 - **按类型安全写回**：PRG / FC / FB / GVL / DUT 走 `ImportSTSourceFile`；Method 走 `UpdateSTMethod`；Action 只写 body；`SYS_VAR` 自动跳过。
 - **失败可回滚**：写回前做本地校验、工程漂移检测并记录快照；导入失败、编译报错或保存失败都会自动回滚，绝不保存半成品。
-- **新建程序对象**：`ifaeasy_create_object` 支持在“编程”节点下新建 PRG / FB / FC / Method / Action / DUT（Enum/Struct/Union/Alias）/ GVL。
-- **基础 + 复合两层工具**：15 个基础工具覆盖环境、工程、设备、编译、诊断与底层调用；3 个复合工具完成新建对象、整台 PLC 的 ST 导出与写回闭环。
+- **程序对象管理**：`ifaeasy_create_object` / `ifaeasy_rename_object` / `ifaeasy_delete_object` 支持新建、重命名、删除 PRG / FB / FC / Method / Action / DUT（Enum/Struct/Union/Alias）/ GVL；`ifaeasy_rename_variable` 重命名全局/局部变量并同步更新 ST 引用。
+- **基础 + 复合两层工具**：15 个基础工具覆盖环境、工程、设备、编译、诊断与底层调用；6 个复合工具完成对象管理与整台 PLC 的 ST 导出/写回闭环。
 - **自带使用指引 skill**：`skills/ifaeasy-st/SKILL.md` 告诉 AI 什么场景用复合工具、什么场景用基础工具，以及编辑规则与禁忌。
 - **运行时反射**：不依赖静态 schema 文件，按需从本机 IFA 接口获取消息定义。
 - **开箱即用**：自带离线 Python 运行时与依赖（`runtime/`、`runtime_pkgs/`），无需额外配置 Python 环境。
@@ -147,13 +147,16 @@ ifaeasy_apply_st
 | `ifaeasy_call` | 通用底层接口调用（传 service / method / 请求体） |
 | `ifaeasy_schema` | 查询接口元数据：服务方法、消息字段、枚举值 |
 
-### 复合工具（3 个）
+### 复合工具（6 个）
 
 | 工具 | 参数 | 说明 |
 |---|---|---|
 | `ifaeasy_create_object` | `object_type`、`name`、`plc_name`（可选）、`parent_name`（Method/Action 必填）、`return_type`（Function 默认 `INT`）、`body`（可选） | 在“编程”下新建 `program` / `function_block` / `function` / `method` / `action` / `enum` / `struct` / `union` / `alias` / `global_vars_table`；创建后不自动保存 |
 | `ifaeasy_export_st` | `plc_name`（可选，单台 PLC 可省略）、`out_dir`（默认 `ifa-st-out`） | 导出整台 PLC 的原生 ST 到本地文件树，并生成 `.ifa-st/manifest.json` 与基线快照；输出目录必须为空或不存在 |
 | `ifaeasy_apply_st` | `out_dir`（默认 `ifa-st-out`） | 读取本地改动，按类型写回并编译校验；0 ERROR 才保存，失败自动回滚 |
+| `ifaeasy_rename_object` | `object_type`、`name`、`new_name`、`plc_name`（可选）、`parent_name`（Method/Action 必填） | 重命名对象；Method/Action/FB/FC/DUT 等引用由 IFA 原生接口自动更新；不自动保存 |
+| `ifaeasy_rename_variable` | `old_name`、`new_name`、`container_type`、`container_name`、`parent_name`（Method 必填）、`plc_name`（可选） | 重命名 GVL/POU/Method 的变量，并在 ST 文本中同步替换引用（跳过注释/字符串/`.成员` 访问；同名局部变量遮蔽的对象会跳过并 warning） |
+| `ifaeasy_delete_object` | `object_type`、`name`、`plc_name`（可选）、`parent_name`（Method/Action 必填）、`recursive`（FB 带成员时） | 删除对象；FB 下有成员时需 `recursive=true`，会先删成员再删 FB；不自动保存 |
 
 ## 本地文件布局
 
@@ -191,7 +194,7 @@ PLC_1/
 - **Action**：IFA 的 Action 模型没有声明区，只写 body。
 - **`SYS_VAR`**：系统变量表只读，导出时自动跳过。
 - **Property / 非 ST 语言实现**：暂不支持，检测到时会跳过并给出 warning。
-- **范围**：支持新建程序对象（`ifaeasy_create_object`），但暂不支持删除/重命名对象；ST 编辑只处理已有 ST 对象，当前为整台 PLC 全量导出、仅写回发生变化的文件。
+- **对象管理**：支持新建、重命名、删除程序对象与重命名变量；对象重命名的引用更新由 IFA 原生接口完成，变量重命名由工具做词法替换（不处理注释、字符串和 `.成员` 访问）。ST 编辑只处理已有 ST 对象，当前为整台 PLC 全量导出、仅写回发生变化的文件。
 - **诊断日志**：运行时写入 `logs/ifaeasy.log`；工具调用出错时自动生成 `logs/诊断报告.txt`，不包含任何作者或联系方式信息。
 
 ## 自带 Skill
@@ -224,7 +227,7 @@ ifaeasy/
   grpc_client.py     # 反射式客户端与连接单例
   diagnostics.py     # 运行日志与诊断报告
 skills/ifaeasy-st/   # 自带 skill
-tests/               # 82 个单元测试
+tests/               # 88 个单元测试
 runtime/ runtime_pkgs/  # 离线 Python 运行时与第三方依赖
 ```
 

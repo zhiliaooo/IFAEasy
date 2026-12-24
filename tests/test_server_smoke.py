@@ -11,6 +11,7 @@ EXPECTED = {
     "ifaeasy_device_list", "ifaeasy_view_tree", "ifaeasy_logic_tree", "ifaeasy_compile",
     "ifaeasy_messages", "ifaeasy_feedback", "ifaeasy_call", "ifaeasy_schema",
     "ifaeasy_export_st", "ifaeasy_apply_st", "ifaeasy_create_object",
+    "ifaeasy_rename_object", "ifaeasy_rename_variable", "ifaeasy_delete_object",
 }
 
 
