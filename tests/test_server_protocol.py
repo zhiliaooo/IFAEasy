@@ -19,7 +19,7 @@ FORBIDDEN = ["小文老师", "发给作者", "作者会据此", "反馈报告", 
 class ServerProtocolTests(unittest.TestCase):
     def test_initialize_reports_brand(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-        self.assertEqual(resp["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.6"})
+        self.assertEqual(resp["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.7"})
 
     def test_tools_list_contains_basic_and_no_old_names(self):
         resp = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
@@ -108,6 +108,32 @@ class ServerProtocolTests(unittest.TestCase):
                 body = ex["result"]["content"][0]["text"].split("\n\n【诊断报告已生成】")[0]
                 edata = json.loads(body)
                 self.assertEqual(edata["stage"], "connection")
+
+    def test_validate_stage_error_does_not_generate_diagnostic_report(self):
+        client = FakeClient({
+            ("DeviceSystem.v1.IDeviceSystemService", "GetAllDeviceInfos"): {"message": "成功", "data": [
+                {"sDeviceId": "D1", "sName": "PLC_1", "iCategory": 1},
+                {"sDeviceId": "D2", "sName": "PLC_2", "iCategory": 1},
+            ]},
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            report_path = os.path.join(tmp, "诊断报告.txt")
+            log_path = os.path.join(tmp, "ifaeasy.log")
+            with mock.patch.object(diagnostics, "REPORT_FILE", report_path), \
+                 mock.patch.object(diagnostics, "LOG_FILE", log_path), \
+                 mock.patch.object(diagnostics, "LOG_DIR", tmp):
+                resp = server.handle_request({
+                    "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                    "params": {"name": "ifaeasy_export_st", "arguments": {}},
+                }, client=client)
+            result = resp["result"]
+            self.assertTrue(result["isError"])
+            text = result["content"][0]["text"]
+            self.assertNotIn("【诊断报告已生成】", text)
+            self.assertFalse(os.path.exists(report_path))
+            data = json.loads(text)
+            self.assertEqual(data["stage"], "validate")
+            self.assertIn("PLC_1", data["error"])
 
 
 if __name__ == "__main__":

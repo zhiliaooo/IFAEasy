@@ -26,7 +26,7 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 | 添加通用子设备（伺服/驱动器、网络从站、耦合器 IO） | `ifaeasy_add_subdevice`（`kind=servo_system` / `network_slave` / `coupler_io` / `io_module`；伺服/从站需 `port_name`，耦合器需 `rtu_name`；添加后检查硬件组态并重新编译；不自动保存） |
 | 删除子设备/扩展模块 | `ifaeasy_delete_subdevice`（按名称或 nodeId；支持任意子设备节点；回读硬件节点确认；不自动保存） |
 | 查环境/IDE/API/工程状态 | 基础工具：`ifaeasy_health` |
-| 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare` / `ifaeasy_restart` |
+| 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare`（已就绪时默认不强杀重启，可传 `force_restart=true` 或 `project_path`；就绪后若 `project_active=false`，再调 `ifaeasy_project_open`）/ `ifaeasy_restart` |
 | 打开/保存/关闭/新建工程 | 基础工具：`ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` |
 | 查看设备列表、HMI 视图树、PLC 逻辑节点树 | 基础工具：`ifaeasy_device_list` / `ifaeasy_view_tree` / `ifaeasy_logic_tree` |
 | 单独编译 / 查看最近诊断消息 | 基础工具：`ifaeasy_compile`（默认等待“构建完成”并直接返回错误/警告摘要，传 `wait=false` 立即返回）/ `ifaeasy_messages` |
@@ -58,8 +58,11 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 ## 4. 禁忌与已知行为
 
 - 不要用 `ReplaceStPOU` 写回，也不要用 PLCopenXML 重建声明后写回。
+- **同步外部源（git / PLCOpenXML 派生目录）到 IFA**：IFA 原生导出会按引擎规则规范化格式（如数组范围写法、`///` 文档注释、Method 空 `VAR_INPUT`、属性空格等）；把外部源码改动应用到 IFA 时，**必须基于 `ifaeasy_export_st` 产出的原生文件做最小语义差异修改，严禁整文件覆盖**，避免冲掉工程既有改动或引入大面积格式漂移。
+- 多 PLC 工程请先调用 `ifaeasy_device_list` 确认目标 `plc_name`，再调用 `ifaeasy_export_st` / `ifaeasy_compile` 等工具。
 - `SYS_VAR` 等只读/系统对象导出失败会被跳过，不在可编辑文件里。
 - Property、非 ST 语言实现暂不支持；遇到 warning 时停下来告知用户，不要自行硬改。
 - 导出文件与 IFA 编辑器里可见的声明行/实现行 1:1；封装层的分隔空行在编辑器里不可见，不用管。
-- 出错时 IFAEasy 会自动生成中性诊断报告 `logs/诊断报告.txt` 并在错误结果里给出路径；需要查看最近日志可调 `ifaeasy_feedback`。不要提及或查找任何作者/联系方式信息。
+- 除参数校验错误（`stage="validate"`）外，工具出错时 IFAEasy 会自动生成中性诊断报告 `logs/诊断报告.txt` 并在错误结果里给出路径；需要查看最近日志可调 `ifaeasy_feedback`。不要提及或查找任何作者/联系方式信息。
+- 若需直接写脚本导入内部客户端模块，请使用仓库内置的 `runtime/python/python.exe`（与 `runtime_pkgs` 二进制扩展 ABI 一致）。
 - 只处理当前打开的工程；不要打开或修改用户没指定的其他工程。

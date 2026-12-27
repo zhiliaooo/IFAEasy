@@ -35,6 +35,14 @@ def _resp_err(req_id, code, message):
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
+def _is_validate_error(text):
+    try:
+        data = json.loads(text)
+    except Exception:
+        return False
+    return isinstance(data, dict) and data.get("stage") == "validate"
+
+
 def _attach_diagnostic(res, tname, targs, err_text):
     diagnostics.write_error_report(tname, targs, err_text)
     if res.get("content"):
@@ -83,7 +91,7 @@ def _call_tool(tname, targs, client):
             text = str(res["content"][0].get("text", ""))
         diagnostics.log_tool_result(tname, not is_err, time.time() - t0,
                                     text if is_err else text[:400])
-        if is_err:
+        if is_err and not _is_validate_error(text):
             res = _attach_diagnostic(res, tname, targs, text)
         return res, None
     except Exception as e:

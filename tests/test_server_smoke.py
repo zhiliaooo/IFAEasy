@@ -37,7 +37,7 @@ class ServerSmokeTests(unittest.TestCase):
         lines = [ln for ln in out.splitlines() if ln.strip()]
         self.assertGreaterEqual(len(lines), 2, out)
         init = json.loads(lines[0])
-        self.assertEqual(init["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.6"})
+        self.assertEqual(init["result"]["serverInfo"], {"name": "IFAEasy", "version": "0.1.7"})
         tools = json.loads(lines[1])
         names = {t["name"] for t in tools["result"]["tools"]}
         self.assertEqual(names, EXPECTED)

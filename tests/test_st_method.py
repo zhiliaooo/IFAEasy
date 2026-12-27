@@ -119,6 +119,20 @@ class StMethodTests(unittest.TestCase):
         self.assertEqual(var["varType"], "input")
         self.assertEqual(var["attributes"], [{"name": "a", "value": "b"}])
 
+    def test_triple_slash_doc_comments_do_not_leave_extra_slash(self):
+        decl = ("METHOD PUBLIC M_Doc : BOOL\n"
+                "VAR_INPUT\n"
+                "    /// 输入参数\n"
+                "    xIn : BOOL;\n"
+                "    iVal : INT; /// 行尾文档\n"
+                "END_VAR\n")
+        out = M.parse_method_text(decl, "M_Doc := xIn;\n")
+        vs = out["variablesGroups"][0]["variables"]
+        self.assertEqual(vs[0]["documentation"], " 输入参数")
+        self.assertFalse(vs[0]["documentation"].lstrip().startswith("/"))
+        self.assertEqual(vs[1]["documentation"], " 行尾文档")
+        self.assertFalse(vs[1]["documentation"].lstrip().startswith("/"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

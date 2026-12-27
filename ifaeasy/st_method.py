@@ -110,7 +110,7 @@ def parse_method_text(decl_text, body_text):
             if not ls:
                 continue
             if ls.startswith("//"):
-                pending_docs.append(ls[2:])
+                pending_docs.append(ls[3:] if ls.startswith("///") else ls[2:])
                 continue
             if ls.startswith("{"):
                 for am in ATTR_RE.finditer(ls):
@@ -118,9 +118,10 @@ def parse_method_text(decl_text, body_text):
                 continue
             code, inline = _split_inline_comment(line)
             code = code.strip()
+            inline_doc = inline[1:] if inline.startswith("/") else inline
             if not code:
-                if inline.strip():
-                    pending_docs.append(" " + inline.strip())
+                if inline_doc.strip():
+                    pending_docs.append(" " + inline_doc.strip())
                 continue
             vm = VAR_RE.match(code)
             if not vm:
@@ -139,8 +140,8 @@ def parse_method_text(decl_text, body_text):
             if init is not None:
                 var["initialvalue"] = {"simpleValue": {"value": init}}
             docs = list(pending_docs)
-            if inline.strip():
-                docs.append(" " + inline.strip())
+            if inline_doc.strip():
+                docs.append(" " + inline_doc.strip())
             if docs:
                 var["documentation"] = "\n".join(docs)
             if pending_attrs:

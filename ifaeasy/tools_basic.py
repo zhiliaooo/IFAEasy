@@ -19,8 +19,9 @@ def _schema(props=None, required=None):
 BASIC_TOOL_SPECS = [
     {"name": "ifaeasy_health", "description": "查看 IFAEasy 运行状态：IDE/宿主进程、API 端口、扩展配置、当前工程是否打开。",
      "inputSchema": _schema()},
-    {"name": "ifaeasy_prepare", "description": "首次使用准备：确保 iFA Evolution 扩展服务已开启，重启 IDE，并返回健康状态。",
-     "inputSchema": _schema()},
+    {"name": "ifaeasy_prepare", "description": "首次使用准备：确保 iFA Evolution 扩展服务已开启，必要时重启 IDE，并返回健康状态。若扩展已开启且 IDE/API 已连通，默认不强杀重启（传 force_restart=true 可强制重启）；传 project_path 可在就绪后打开指定 .fasln 工程。",
+     "inputSchema": _schema({"force_restart": {"type": "boolean", "description": "即使 IDE 与扩展已就绪也强制重启，默认 false"},
+                             "project_path": {"type": "string", "description": "可选，就绪后自动打开的 .fasln 工程路径"}})},
     {"name": "ifaeasy_restart", "description": "重启 iFA Evolution IDE 并重新连接 API。",
      "inputSchema": _schema()},
     {"name": "ifaeasy_project_open", "description": "打开已有的 iFA Evolution 工程（.fasln）。",
@@ -107,6 +108,12 @@ def health_of(client=None):
     except Exception as e:
         info["project_active"] = None
         info["last_error"] = str(e)
+    if info["project_active"] is False:
+        info["hint"] = "IDE 与接口已就绪，但当前未打开工程；请调用 ifaeasy_project_open 打开目标 .fasln 工程。"
+    elif info["project_active"] is None:
+        info["hint"] = "未连接到 IFA API；可调用 ifaeasy_prepare 启动或重启 IDE。"
+    else:
+        info["hint"] = ""
     return info
 
 
@@ -115,16 +122,42 @@ def _handle_health(args, client):
 
 
 def _handle_prepare(args, client):
+    force_restart = bool(args.get("force_restart", False))
+    project_path = (args.get("project_path") or "").strip() if isinstance(args.get("project_path"), str) else ""
     setup = discovery.ensure_openapi_enabled(discovery.IFA_EXE)
-    grpc_client.reset_client()
-    discovery.restart_ide(discovery.IFA_EXE, discovery.IFA_HOST_EXE)
-    try:
-        new_client = grpc_client.get_client()
-        health = health_of(new_client)
-    except Exception as e:
-        health = dict(health_of(None))
-        health["last_error"] = str(e)
-    return tool_ok({"setup": setup, "health": health})
+    restarted = False
+    active_client = client
+    need_restart = force_restart or setup.get("status") == "patched"
+    if not need_restart:
+        cur = health_of(active_client)
+        if cur.get("ide_running") and cur.get("project_active") is not None:
+            health = cur
+        else:
+            need_restart = True
+    if need_restart:
+        grpc_client.reset_client()
+        discovery.restart_ide(discovery.IFA_EXE, discovery.IFA_HOST_EXE)
+        restarted = True
+        try:
+            active_client = grpc_client.get_client()
+            health = health_of(active_client)
+        except Exception as e:
+            active_client = None
+            health = dict(health_of(None))
+            health["last_error"] = str(e)
+    opened = None
+    if project_path and health.get("project_active") is not None:
+        try:
+            if active_client is None:
+                active_client = grpc_client.get_client(auto_start=False)
+            opened = active_client.call(PROJECT, "Open", {"solutionPath": project_path})
+            health = health_of(active_client)
+        except Exception as e:
+            opened = {"ok": False, "error": str(e)}
+    out = {"setup": setup, "restarted": restarted, "health": health, "hint": health.get("hint", "")}
+    if opened is not None:
+        out["project_open"] = opened
+    return tool_ok(out)
 
 
 def _handle_restart(args, client):

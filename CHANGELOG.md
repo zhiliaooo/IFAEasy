@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-27
+
+### 改进
+
+- `ifaeasy_prepare` 与 `ifaeasy_health`：返回清晰的 `hint`（未打开工程时提示调用 `ifaeasy_project_open`）；`ifaeasy_prepare` 在扩展已开启且 IDE/API 已连通时默认不强杀重启（支持 `force_restart=true` 与可选 `project_path`）。
+- 诊断报告触发策略：`stage="validate"` 的参数校验失败仅记录运行日志，不再覆盖生成 `logs/诊断报告.txt`。
+- 文档与自带 skill：补充外部源最小语义差异同步规范、多 PLC 使用提示与内置运行时说明。
+
+### 修复
+
+- 修复 `st_method` 解析 `///` 文档注释（整行及行尾）时残留额外 `/` 字符的问题。
+
 ## [0.1.6] - 2026-12-27
 
 ### 新增

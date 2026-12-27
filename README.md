@@ -137,7 +137,7 @@ ifaeasy_apply_st
 | 工具 | 说明 |
 |---|---|
 | `ifaeasy_health` | 查看 IDE / API / 工程 / 扩展配置状态 |
-| `ifaeasy_prepare` | 首次准备：开启扩展服务、重启 IDE、返回健康状态 |
+| `ifaeasy_prepare` | 首次准备：开启扩展服务，必要时重启 IDE（已就绪默认不强杀，支持 `force_restart` / `project_path`），返回健康状态与 `hint` |
 | `ifaeasy_restart` | 重启 iFA Evolution IDE 并重连 |
 | `ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` | 打开 / 保存 / 关闭 / 新建工程 |
 | `ifaeasy_device_list` | 列出工程中的设备 |
@@ -245,7 +245,7 @@ ifaeasy/
   grpc_client.py     # 反射式客户端与连接单例
   diagnostics.py     # 运行日志与诊断报告
 skills/ifaeasy-st/   # 自带 skill
-tests/               # 112 个单元测试
+tests/               # 116 个单元测试
 runtime/ runtime_pkgs/  # 离线 Python 运行时与第三方依赖
 ```
 

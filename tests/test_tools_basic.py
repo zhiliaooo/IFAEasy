@@ -161,6 +161,47 @@ class BasicToolsTests(unittest.TestCase):
         data = _payload(res)
         self.assertIs(data["project_active"], False)
         self.assertEqual(data["last_error"], "")
+        self.assertIn("ifaeasy_project_open", data["hint"])
+
+    def test_prepare_skips_restart_when_already_ready_and_supports_project_path(self):
+        client = FakeClient({
+            ("Project.v1.IProjectService", "HasActiveProject"): [
+                {"message": "成功", "data": False},
+                {"message": "成功", "data": True},
+            ],
+            ("Project.v1.IProjectService", "Open"): {"message": "成功", "data": True},
+        })
+        with mock.patch.object(basic.discovery, "ensure_openapi_enabled",
+                               return_value={"status": "already-enabled"}), \
+             mock.patch.object(basic.discovery, "proc_exists", return_value=True), \
+             mock.patch.object(basic.discovery, "restart_ide") as m_restart:
+            res = basic.handle_basic_tool("ifaeasy_prepare", {"project_path": r"C:\demo\a.fasln"}, client)
+        self.assertFalse(res["isError"])
+        m_restart.assert_not_called()
+        data = _payload(res)
+        self.assertFalse(data["restarted"])
+        self.assertTrue(data["health"]["project_active"])
+        self.assertEqual(data["hint"], "")
+        self.assertTrue(data["project_open"]["data"])
+
+    def test_prepare_restarts_when_config_patched_and_hints_when_no_project(self):
+        client = FakeClient({
+            ("Project.v1.IProjectService", "HasActiveProject"): {"message": "成功", "data": False},
+        })
+        with mock.patch.object(basic.discovery, "ensure_openapi_enabled",
+                               return_value={"status": "patched"}), \
+             mock.patch.object(basic.discovery, "proc_exists", return_value=True), \
+             mock.patch.object(basic.discovery, "restart_ide") as m_restart, \
+             mock.patch.object(basic.grpc_client, "reset_client") as m_reset, \
+             mock.patch.object(basic.grpc_client, "get_client", return_value=client):
+            res = basic.handle_basic_tool("ifaeasy_prepare", {}, None)
+        self.assertFalse(res["isError"])
+        m_reset.assert_called_once()
+        m_restart.assert_called_once()
+        data = _payload(res)
+        self.assertTrue(data["restarted"])
+        self.assertIs(data["health"]["project_active"], False)
+        self.assertIn("ifaeasy_project_open", data["hint"])
 
 
 if __name__ == "__main__":
