@@ -287,7 +287,20 @@ def export_st(client, plc_name="", out_dir="ifa-st-out"):
         prog = next((n for n in top_nodes if n.get("type") == "Logic_ProgramManager" or n.get("name") == "编程"), None)
         if not prog:
             cleanup()
-            return {"ok": False, "stage": "export", "error": "未找到“编程”节点", "skipped": [], "warnings": []}
+            detail_parts = []
+            if top.get("message") and top.get("message") != "成功":
+                detail_parts.append(str(top.get("message")))
+            if top.get("code") not in (None, 0):
+                detail_parts.append("code=%s" % top.get("code"))
+            suffix = ("（IFA 返回：%s）" % "，".join(detail_parts)) if detail_parts else ""
+            return {
+                "ok": False,
+                "stage": "validate",
+                "error": "PLC 设备 %s 没有“编程”节点，无 ST 可导出%s" % (plc_label, suffix),
+                "plc": plc,
+                "skipped": [],
+                "warnings": [],
+            }
         walk(prog["identity"], [plc_label, "编程"])
         manifest = {
             "version": 1,

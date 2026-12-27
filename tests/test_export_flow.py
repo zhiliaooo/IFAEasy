@@ -225,6 +225,22 @@ class ExportFlowTests(unittest.TestCase):
             self.assertEqual(act_entry["action_header"], "ACTION Act_Cyclic")
             self.assertEqual(L.read_text(os.path.join(out_dir, act_rel)), "xRun := TRUE;\n")
 
+    def test_export_without_program_manager_returns_validate_with_ifa_detail(self):
+        client = FakeClient({
+            (DEVICE, "GetAllDeviceInfos"): {"message": "成功", "data": [
+                {"sDeviceId": "DEV2", "sName": "PLC_2", "iCategory": 1}]},
+            (LOGIC, "GetLogicChildrenNodes"): {"code": 20005, "message": "查找节点失败!"},
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out")
+            res = export_st(client, "PLC_2", out_dir)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["stage"], "validate")
+            self.assertIn("PLC_2", res["error"])
+            self.assertIn("无 ST 可导出", res["error"])
+            self.assertIn("20005", res["error"])
+            self.assertFalse(os.path.exists(out_dir))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

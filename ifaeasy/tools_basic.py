@@ -208,11 +208,14 @@ def handle_basic_tool(name, args, client):
         device_name = args.get("device_name")
         if not device_name:
             resp = client.call(LOGIC, "GetAllLogicDevices", {})
-            return tool_ok({"devices": resp.get("data") or []})
+            return tool_ok({"devices": resp.get("data") or [], "message": resp.get("message", "")})
         did = resolve_device_id(client, device_name)
         parent = args.get("parent_node_id") or did
         resp = client.call(LOGIC, "GetLogicChildrenNodes", {"deviceId": did, "parentNodeId": parent})
-        return tool_ok({"device_id": did, "children": resp.get("data") or []})
+        out = {"device_id": did, "children": resp.get("data") or [], "message": resp.get("message", "")}
+        if resp.get("code") not in (None, 0):
+            out["code"] = resp.get("code")
+        return tool_ok(out)
     if name == "ifaeasy_compile":
         did = _resolve_optional_device(client, args.get("device_id"))
         wait = True if args.get("wait") is None else bool(args.get("wait"))

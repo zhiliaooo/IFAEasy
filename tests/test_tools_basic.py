@@ -41,7 +41,23 @@ class BasicToolsTests(unittest.TestCase):
         res = basic.handle_basic_tool("ifaeasy_logic_tree", {"device_name": "PLC_1"}, client)
         self.assertFalse(res["isError"])
         self.assertEqual(client.calls[1][2], {"deviceId": "DEV1", "parentNodeId": "DEV1"})
-        self.assertEqual(len(_payload(res)["children"]), 1)
+        data = _payload(res)
+        self.assertEqual(len(data["children"]), 1)
+        self.assertEqual(data["message"], "成功")
+        self.assertNotIn("code", data)
+
+    def test_logic_tree_exposes_nonzero_error_code_and_message(self):
+        client = FakeClient({
+            ("OpenApiLogic.v1.ILogicDeviceService", "GetLogicDeviceIdByName"): {"data": "DEV2"},
+            ("OpenApiLogic.v1.ILogicDeviceService", "GetLogicChildrenNodes"):
+                {"code": 20005, "message": "查找节点失败!"},
+        })
+        res = basic.handle_basic_tool("ifaeasy_logic_tree", {"device_name": "PLC_2"}, client)
+        self.assertFalse(res["isError"])
+        data = _payload(res)
+        self.assertEqual(data["children"], [])
+        self.assertEqual(data["code"], 20005)
+        self.assertEqual(data["message"], "查找节点失败!")
 
     def test_compile_resolves_name_to_guid(self):
         client = FakeClient({
