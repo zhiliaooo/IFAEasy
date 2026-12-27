@@ -16,6 +16,10 @@ try:
     from ifaeasy import tools_device
 except Exception:
     tools_device = None
+try:
+    from ifaeasy import tools_symbol
+except Exception:
+    tools_symbol = None
 
 
 def tool_specs():
@@ -24,6 +28,8 @@ def tool_specs():
         specs.extend(getattr(tools_st, "ST_TOOL_SPECS", []))
     if tools_device is not None:
         specs.extend(getattr(tools_device, "DEVICE_TOOL_SPECS", []))
+    if tools_symbol is not None:
+        specs.extend(getattr(tools_symbol, "SYMBOL_TOOL_SPECS", []))
     return specs
 
 
@@ -53,14 +59,17 @@ def _attach_diagnostic(res, tname, targs, err_text):
     return res
 
 
-NO_CLIENT_TOOLS = {"ifaeasy_health", "ifaeasy_prepare", "ifaeasy_restart", "ifaeasy_feedback"}
+NO_CLIENT_TOOLS = {
+    "ifaeasy_health", "ifaeasy_prepare", "ifaeasy_restart",
+    "ifaeasy_feedback", "ifaeasy_verify_symbol_xml",
+}
 DEVICE_TOOL_NAMES = {
     "ifaeasy_device_types", "ifaeasy_create_device", "ifaeasy_rename_device",
     "ifaeasy_delete_device", "ifaeasy_replace_device_type",
     "ifaeasy_device_info", "ifaeasy_module_info",
     "ifaeasy_add_io_module", "ifaeasy_add_subdevice", "ifaeasy_delete_subdevice",
 }
-COMPOSITE_TOOLS = {"ifaeasy_export_st", "ifaeasy_apply_st"} | DEVICE_TOOL_NAMES
+COMPOSITE_TOOLS = {"ifaeasy_export_st", "ifaeasy_apply_st", "ifaeasy_list_public_vars"} | DEVICE_TOOL_NAMES
 
 
 def _call_tool(tname, targs, client):
@@ -83,6 +92,8 @@ def _call_tool(tname, targs, client):
             res = tools_st.handle_st_tool(tname, targs, client)
         if res is None and tools_device is not None:
             res = tools_device.handle_device_tool(tname, targs, client)
+        if res is None and tools_symbol is not None:
+            res = tools_symbol.handle_symbol_tool(tname, targs, client)
         if res is None:
             return None, ("unknown tool: %s" % tname)
         is_err = bool(res.get("isError"))

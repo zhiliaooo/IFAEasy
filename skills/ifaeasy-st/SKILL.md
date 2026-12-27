@@ -25,6 +25,8 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 | 添加本地扩展 IO 模块 | `ifaeasy_add_io_module`（如 `io_type_name="GL20-1600END"`；添加后检查组态并重新编译；不自动保存） |
 | 添加通用子设备（伺服/驱动器、网络从站、耦合器 IO） | `ifaeasy_add_subdevice`（`kind=servo_system` / `network_slave` / `coupler_io` / `io_module`；伺服/从站需 `port_name`，耦合器需 `rtu_name`；添加后检查硬件组态并重新编译；不自动保存） |
 | 删除子设备/扩展模块 | `ifaeasy_delete_subdevice`（按名称或 nodeId；支持任意子设备节点；回读硬件节点确认；不自动保存） |
+| 查询 PLC 网络公开变量（NetAccess / symbol）清单 | 符号工具：`ifaeasy_list_public_vars`（返回与 InoTouchPad 对齐的完整符号名 `Application.<容器>.<变量>`） |
+| 校验导出的公开变量 XML 并交接给 ITPEasy | 符号工具：`ifaeasy_verify_symbol_xml`（支持离线运行；核对设备名、目标符号/结构体字段/数组下标/读写权限；IFA 在线时自动核对 XML 修改时间晚于最近一次编译完成时间，并输出标准 `handoff` 清单） |
 | 查环境/IDE/API/工程状态 | 基础工具：`ifaeasy_health` |
 | 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare`（已就绪时默认不强杀重启，可传 `force_restart=true` 或 `project_path`；就绪后若 `project_active=false`，再调 `ifaeasy_project_open`）/ `ifaeasy_restart` |
 | 打开/保存/关闭/新建工程 | 基础工具：`ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` |
@@ -55,7 +57,17 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 - Method 的 `.decl.st` 可以按原生格式修改（`METHOD [PUBLIC|PRIVATE|PROTECTED|INTERNAL] 名称 [: 返回类型]`、`VAR_INPUT/VAR_OUTPUT/VAR_IN_OUT/VAR/VAR_TEMP`、变量文档注释）；写回走 `UpdateSTMethod`，返回类型映射到 `ReturnChoiceType`，声明格式会被 IFA 规范化（例如 `xA: INT;`），重跑 apply 后本地 `.decl.st` 可能不再逐字一致，不要反复“格式化纠正”。
 - DUT（Enum/Struct/Union/Alias）与 GVL 只有 `.decl.st`，内容是编辑器可见的完整声明块。
 
-## 4. 禁忌与已知行为
+## 4. PLC → InoTouchPad（独立 `.hmiproj`）跨端联动流程
+
+当需求同时涉及 PLC 全局变量与独立 InoTouchPad 触摸屏（符号标签连接，如 `EIPTagsAccess` / `*TagsAccess`）时，严格按以下边界与步骤推进（IFAEasy 与 ITPEasy 零代码耦合，以原厂 `<Symbolconfiguration>` XML 交接）：
+
+1. **PLC 侧改变量并公开**：通过 `ifaeasy_export_st` → 在目标 GVL `.decl.st` 为新增/修改的变量添加 `{attribute 'NetAccess':='readwrite'}`（或只读 `'readonly'`）→ `ifaeasy_apply_st` 写回、编译 0 ERROR 并保存。
+2. **核对公开清单**：调用 `ifaeasy_list_public_vars` 确认目标变量已出现在公开列表，记下完整符号名 `Application.<GVL名>.<变量名>`。
+3. **人机接力导出 XML**：明确提示用户在 iFA Evolution 界面右键 `<PLC名> → 编程 → 导出公开变量` → 确认导出最近一次编译结果 → 保存为 `plc.<PLC名>.Application.xml` 并告知文件路径（不要用 GUI 自动化，也不要手拼 XML）。
+4. **校验 XML 并产出交接摘要**：调用 `ifaeasy_verify_symbol_xml(xml_path=..., plc_name=..., expected_symbols=[...])`，确认 XML 新鲜度（晚于最近一次编译）、目标符号/嵌套结构体字段/数组下标及读写权限均校验通过。
+5. **交接给 ITPEasy**：将返回的 `handoff`（`xml_path` 与已校验的完整符号名/类型/权限）交给 ITPEasy 工具链更新 `DevXml/<连接Id>.xml`、修改画面绑定控件并完成离线编译/仿真验收。
+
+## 5. 禁忌与已知行为
 
 - 不要用 `ReplaceStPOU` 写回，也不要用 PLCopenXML 重建声明后写回。
 - **同步外部源（git / PLCOpenXML 派生目录）到 IFA**：IFA 原生导出会按引擎规则规范化格式（如数组范围写法、`///` 文档注释、Method 空 `VAR_INPUT`、属性空格等）；把外部源码改动应用到 IFA 时，**必须基于 `ifaeasy_export_st` 产出的原生文件做最小语义差异修改，严禁整文件覆盖**，避免冲掉工程既有改动或引入大面积格式漂移。

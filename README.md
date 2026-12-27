@@ -13,7 +13,7 @@ IFAEasy 是一个面向 Inovance iFA Evolution 的 MCP 服务器，用来读取�
 - **失败可回滚**：写回前做本地校验、工程漂移检测并记录快照；导入失败、编译报错或保存失败都会自动回滚，绝不保存半成品。
 - **程序对象管理**：`ifaeasy_create_object` / `ifaeasy_rename_object` / `ifaeasy_delete_object` 支持新建、重命名、删除 PRG / FB / FC / Method / Action / DUT（Enum/Struct/Union/Alias）/ GVL；`ifaeasy_rename_variable` 重命名全局/局部变量并同步更新 ST 引用。
 - **设备与硬件组态**：查询设备类型、添加/重命名/删除/替换型号 PLC 设备，添加/删除本地 IO 模块与通用子设备（伺服/驱动器、网络从站、耦合器 IO），查询设备端口、协议、IP、硬件节点树与模块详情。
-- **基础 + 复合两层工具**：15 个基础工具覆盖环境、工程、设备、编译、诊断与底层调用；6 个复合工具完成对象管理与整台 PLC 的 ST 导出/写回闭环；10 个设备与硬件工具完成设备生命周期/型号替换、子设备增删与组态信息查询。
+- **基础 + 复合 + 符号三层工具**：15 个基础工具覆盖环境、工程、设备、编译、诊断与底层调用；6 个复合工具完成对象管理与整台 PLC 的 ST 导出/写回闭环；10 个设备与硬件工具完成设备生命周期/型号替换、子设备增删与组态信息查询；2 个符号与跨端交接工具完成公开变量查询与 `<Symbolconfiguration>` XML 校验。
 - **自带使用指引 skill**：`skills/ifaeasy-st/SKILL.md` 告诉 AI 什么场景用复合工具、什么场景用基础工具，以及编辑规则与禁忌。
 - **运行时反射**：不依赖静态 schema 文件，按需从本机 IFA 接口获取消息定义。
 - **开箱即用**：自带离线 Python 运行时与依赖（`runtime/`、`runtime_pkgs/`），无需额外配置 Python 环境。
@@ -174,6 +174,13 @@ ifaeasy_apply_st
 | `ifaeasy_add_subdevice` | `device_name`、`kind`（`io_module` / `servo_system` / `network_slave` / `coupler_io`）、`type_name`、`port_name`（servo/network 必填）、`rtu_name`（coupler 必填）、`count`（可选） | 通用添加子设备：本地 IO、伺服/驱动器（`AddServoSystem`）、网络从站（`AddNetworkSlaveModule`）、耦合器 IO（`AddInputOutputModuleOfCoupler`）；不自动保存 |
 | `ifaeasy_delete_subdevice` | `device_name`、`subdevice_name`（名称或 nodeId） | 删除设备下的任意子设备/扩展模块，回读硬件节点确认；不自动保存 |
 
+### 符号与跨端交接工具（2 个）
+
+| 工具 | 参数 | 说明 |
+|---|---|---|
+| `ifaeasy_list_public_vars` | `plc_name`（可选）、`container`（可选）、`keyword`（可选）、`include_pou`（默认 `false`）、`offset`/`limit` | 查询 PLC 中已开启网络公开属性（`NetAccess` / `symbol`）的变量清单，返回完整符号名 `Application.<容器>.<变量>`、类型与访问权限 |
+| `ifaeasy_verify_symbol_xml` | `xml_path`、`plc_name`（可选）、`expected_symbols`（可选）、`check_freshness`（默认 `true`） | 离线/在线自适应解析并校验 IFA 导出的 `<Symbolconfiguration>` XML：递归解析嵌套结构体与数组下标、校验类型与读写权限、在线时核对新鲜度防旧 XML，并产出标准 `handoff` 清单供 ITPEasy 衔接 |
+
 ## 本地文件布局
 
 导出结果与 InoProShop 的 v2 布局同构：
@@ -238,6 +245,7 @@ ifaeasy/
   tools_basic.py     # 15 个基础工具
   tools_st.py        # 6 个复合工具（对象管理与导出/写回编排）
   tools_device.py    # 10 个设备与硬件组态工具
+  tools_symbol.py    # 2 个公开变量与符号 XML 校验工具
   st_layout.py       # 原生 ST 拆分/拼装、路径规划、manifest
   st_method.py       # METHOD 文本解析与元数据合并
   compile_check.py   # 编译轮询与诊断收集
@@ -245,7 +253,7 @@ ifaeasy/
   grpc_client.py     # 反射式客户端与连接单例
   diagnostics.py     # 运行日志与诊断报告
 skills/ifaeasy-st/   # 自带 skill
-tests/               # 116 个单元测试
+tests/               # 123 个单元测试
 runtime/ runtime_pkgs/  # 离线 Python 运行时与第三方依赖
 ```
 

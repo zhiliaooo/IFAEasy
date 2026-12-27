@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-27
+
+### 新增
+
+- **PLC 公开变量与跨端符号 XML 交接工具**（新增 `ifaeasy/tools_symbol.py`，MCP 工具数 `31 → 33`）：
+  - `ifaeasy_list_public_vars`：扫描目标 PLC 的全局变量表（可选 `include_pou=true` 扫描 PRG/FB），筛选带 `symbol` / `{attribute 'NetAccess'}` 的公开变量，支持 `container`、`keyword` 与 `offset`/`limit` 分页，输出与独立 HMI 对齐的完整符号名 `Application.<容器>.<变量>`、IEC 类型、访问权限与注释。
+  - `ifaeasy_verify_symbol_xml`：支持完全离线运行，解析原生 `<Symbolconfiguration>` XML（`Header/ProjectInfo`、`TypeList`、`NodeList`），递归解析标量、嵌套结构体字段与一维/多维数组下标（含越界校验、精确字节 `offset` 计算与父容器权限继承），核对 `devicename`、目标符号存在性/类型/读写权限，在线时自动校验 XML 修改时间晚于最近一次编译完成时间，并输出标准 `handoff` 交接清单。
+- 文档与自带 skill：补充 PLC → 独立 InoTouchPad（`.hmiproj`）跨端联动规范与工具说明。
+
+### 修复
+
+- 修复无“编程”节点的 PLC 执行 `ifaeasy_export_st` 时误报内部错误的问题，改为返回 `stage="validate"` 与详细提示；`ifaeasy_logic_tree` 同步透出非零错误码与消息。
+
 ## [0.1.7] - 2026-12-27
 
 ### 改进
