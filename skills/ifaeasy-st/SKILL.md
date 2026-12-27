@@ -13,10 +13,10 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 | 场景 | 用什么 |
 |---|---|
 | 读取或修改已有 PLC 程序（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_export_st` → 本地改文件 → `ifaeasy_apply_st` |
-| 新建程序对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_create_object`（Method/Action 需 `parent_name` 指定父 FB；创建后不自动保存，用 `ifaeasy_project_save` 或后续 `ifaeasy_apply_st` 成功时保存；新对象内容用 export_st/apply_st 继续编辑） |
-| 重命名对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_rename_object`（方法/动作/功能块/函数/DUT 的调用与类型引用由 IFA 自动更新；不自动保存） |
-| 重命名变量（全局变量 / POU 或 Method 局部变量） | 复合工具：`ifaeasy_rename_variable`（工具同步更新 ST 引用；跳过注释/字符串/`.成员` 访问；同名局部变量遮蔽时会跳过并 warning；不自动保存） |
-| 删除程序对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_delete_object`（FB 带 Method/Action 时用 `recursive=true`；不自动保存） |
+| 新建程序对象（PRG / FB / FC / Method / Action / DUT / GVL / Folder） | 复合工具：`ifaeasy_create_object`（支持 `folder`/`parent_id`/`create_folder` 指定分组目录；Method 支持 `access` 与 `return_type`；Action 支持父 FB 或 PRG；传 `out_dir` 可直接增量同步进已有导出目录与 manifest，免全量重导即可编辑并 `ifaeasy_apply_st`）；或在导出目录按 v2 布局放好新文件后调用 `ifaeasy_apply_st(allow_create=true)` 一次创建+写回+编译验证 |
+| 重命名对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_rename_object`（方法/动作/功能块/函数/DUT 的调用与类型引用由 IFA 自动更新；Action 支持父 FB 或 PRG；不自动保存） |
+| 重命名变量（全局变量 / POU 或 Method 局部变量） | 复合工具：`ifaeasy_rename_variable`（工具同步更新 ST 引用，含 FB Method/Action 与 PRG Action；跳过注释/字符串/`.成员` 访问；同名局部变量遮蔽时会跳过并 warning；不自动保存） |
+| 删除程序对象（PRG / FB / FC / Method / Action / DUT / GVL） | 复合工具：`ifaeasy_delete_object`（带成员的 FB/PRG 需用 `recursive=true`；不自动保存） |
 | 添加设备（PLC/控制器） | 先用 `ifaeasy_device_types` 查询类型与版本，再调用 `ifaeasy_create_device`（不自动保存） |
 | 重命名/删除设备 | `ifaeasy_rename_device` / `ifaeasy_delete_device`（通过设备列表回读验证；不自动保存） |
 | 替换设备型号/类型（如 EVO410 → EVO523） | `ifaeasy_replace_device_type`（先用 `ifaeasy_device_types` 查目标类型；保留现有程序/对象；替换后建议重新编译并检查组态；不自动保存） |
@@ -29,7 +29,7 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 | 首次使用、扩展未开启、需要重启 IDE | 基础工具：`ifaeasy_prepare` / `ifaeasy_restart` |
 | 打开/保存/关闭/新建工程 | 基础工具：`ifaeasy_project_open` / `ifaeasy_project_save` / `ifaeasy_project_close` / `ifaeasy_project_create` |
 | 查看设备列表、HMI 视图树、PLC 逻辑节点树 | 基础工具：`ifaeasy_device_list` / `ifaeasy_view_tree` / `ifaeasy_logic_tree` |
-| 单独编译 / 查看最近诊断消息 | 基础工具：`ifaeasy_compile` / `ifaeasy_messages` |
+| 单独编译 / 查看最近诊断消息 | 基础工具：`ifaeasy_compile`（默认等待“构建完成”并直接返回错误/警告摘要，传 `wait=false` 立即返回）/ `ifaeasy_messages` |
 | 排查工具报错、查看最近运行日志或诊断报告 | 基础工具：`ifaeasy_feedback` |
 | 上面覆盖不到的底层接口 | 基础工具：`ifaeasy_call`（先 `ifaeasy_schema` 查方法/字段） |
 
@@ -49,9 +49,9 @@ IFAEasy MCP 提供两层工具：**复合工具**负责 ST 导出/写回闭环�
 
 ## 3. 编辑规则
 
-- 只改本地 `.decl.st` 与 `.st`；不要改 `.ifa-st/` 下的 manifest 或基线文件，不要改文件名，不要新增/删除对象文件。
+- 只改本地 `.decl.st` 与 `.st`；不要改 `.ifa-st/` 下的 manifest 或基线文件，不要改文件名，不要删除对象文件；如需在导出目录直接新增对象文件，须显式传 `allow_create=true` 给 `ifaeasy_apply_st`（或用 `ifaeasy_create_object(out_dir=...)` 增量同步）。
 - 不要手改封装层：`PROGRAM`/`FUNCTION_BLOCK`/`FUNCTION`/`METHOD`/`ACTION` 头、`Body`/`EndBody`、元数据注释 `(*{...}*)`、结束标记、声明结束与 `Body` 之间的分隔空行都由 `ifaeasy_export_st`/`ifaeasy_apply_st` 管理。
-- Action 只有 `.st`（实现体），没有 `.decl.st`，不要给它写声明；Action 的 body 共享父 FB 作用域。
+- Action 只有 `.st`（实现体），没有 `.decl.st`，不要给它写声明；Action 的 body 共享父 FB 或父 PRG 作用域。
 - Method 的 `.decl.st` 可以按原生格式修改（`METHOD [PUBLIC|PRIVATE|PROTECTED|INTERNAL] 名称 [: 返回类型]`、`VAR_INPUT/VAR_OUTPUT/VAR_IN_OUT/VAR/VAR_TEMP`、变量文档注释）；写回走 `UpdateSTMethod`，返回类型映射到 `ReturnChoiceType`，声明格式会被 IFA 规范化（例如 `xA: INT;`），重跑 apply 后本地 `.decl.st` 可能不再逐字一致，不要反复“格式化纠正”。
 - DUT（Enum/Struct/Union/Alias）与 GVL 只有 `.decl.st`，内容是编辑器可见的完整声明块。
 

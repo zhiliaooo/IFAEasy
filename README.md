@@ -143,7 +143,7 @@ ifaeasy_apply_st
 | `ifaeasy_device_list` | 列出工程中的设备 |
 | `ifaeasy_view_tree` | 查看 HMI 视图设备/节点树（保留能力，非 PLC ST 主流程） |
 | `ifaeasy_logic_tree` | 查看 PLC 逻辑设备与节点树 |
-| `ifaeasy_compile` / `ifaeasy_messages` | 编译指定 PLC / 读取最近编译诊断消息 |
+| `ifaeasy_compile` / `ifaeasy_messages` | 编译指定 PLC（默认等待构建完成并返回诊断摘要，可传 `wait=false` 立即返回）/ 读取最近编译诊断消息及摘要 |
 | `ifaeasy_feedback` | 生成诊断报告：读取最近运行日志，用于排查问题 |
 | `ifaeasy_call` | 通用底层接口调用（传 service / method / 请求体） |
 | `ifaeasy_schema` | 查询接口元数据：服务方法、消息字段、枚举值 |
@@ -152,12 +152,12 @@ ifaeasy_apply_st
 
 | 工具 | 参数 | 说明 |
 |---|---|---|
-| `ifaeasy_create_object` | `object_type`、`name`、`plc_name`（可选）、`parent_name`（Method/Action 必填）、`return_type`（Function 默认 `INT`）、`body`（可选） | 在“编程”下新建 `program` / `function_block` / `function` / `method` / `action` / `enum` / `struct` / `union` / `alias` / `global_vars_table`；创建后不自动保存 |
-| `ifaeasy_export_st` | `plc_name`（可选，单台 PLC 可省略）、`out_dir`（默认 `ifa-st-out`） | 导出整台 PLC 的原生 ST 到本地文件树，并生成 `.ifa-st/manifest.json` 与基线快照；输出目录必须为空或不存在 |
-| `ifaeasy_apply_st` | `out_dir`（默认 `ifa-st-out`） | 读取本地改动，按类型写回并编译校验；0 ERROR 才保存，失败自动回滚 |
-| `ifaeasy_rename_object` | `object_type`、`name`、`new_name`、`plc_name`（可选）、`parent_name`（Method/Action 必填） | 重命名对象；Method/Action/FB/FC/DUT 等引用由 IFA 原生接口自动更新；不自动保存 |
-| `ifaeasy_rename_variable` | `old_name`、`new_name`、`container_type`、`container_name`、`parent_name`（Method 必填）、`plc_name`（可选） | 重命名 GVL/POU/Method 的变量，并在 ST 文本中同步替换引用（跳过注释/字符串/`.成员` 访问；同名局部变量遮蔽的对象会跳过并 warning） |
-| `ifaeasy_delete_object` | `object_type`、`name`、`plc_name`（可选）、`parent_name`（Method/Action 必填）、`recursive`（FB 带成员时） | 删除对象；FB 下有成员时需 `recursive=true`，会先删成员再删 FB；不自动保存 |
+| `ifaeasy_create_object` | `object_type`、`name`、`plc_name`（可选）、`parent_name`（Method 填父 FB，Action 填父 FB/PRG）、`folder`/`parent_id`/`create_folder`、`access`、`return_type`、`body`、`out_dir`（可选增量同步） | 在“编程”或指定分组文件夹下新建 `program` / `function_block` / `function` / `method` / `action` / `enum` / `struct` / `union` / `alias` / `global_vars_table` / `folder`；创建后不自动保存 |
+| `ifaeasy_export_st` | `plc_name`（可选，单台 PLC 可省略）、`out_dir`（默认 `ifa-st-out`） | 导出整台 PLC 的原生 ST 到本地文件树（含 FB Method/Action 与 PRG Action），并生成 `.ifa-st/manifest.json` 与基线快照；输出目录必须为空或不存在 |
+| `ifaeasy_apply_st` | `out_dir`（默认 `ifa-st-out`）、`allow_create`（可选，默认 `false`） | 读取本地改动，按类型写回并编译校验；`allow_create=true` 时可自动创建本地新增对象；0 ERROR 才保存，失败自动回滚（含删除本次新建对象） |
+| `ifaeasy_rename_object` | `object_type`、`name`、`new_name`、`plc_name`（可选）、`parent_name`（Method 填父 FB，Action 填父 FB/PRG） | 重命名对象；Method/Action/FB/FC/DUT 等引用由 IFA 原生接口自动更新；不自动保存 |
+| `ifaeasy_rename_variable` | `old_name`、`new_name`、`container_type`、`container_name`、`parent_name`（Method 必填）、`plc_name`（可选） | 重命名 GVL/POU/Method 的变量，并在 ST 文本中同步替换引用（含 FB Method/Action 与 PRG Action；跳过注释/字符串/`.成员` 访问；同名局部变量遮蔽的对象会跳过并 warning） |
+| `ifaeasy_delete_object` | `object_type`、`name`、`plc_name`（可选）、`parent_name`（Method 填父 FB，Action 填父 FB/PRG）、`recursive`（FB/PRG 带成员时） | 删除对象；FB/PRG 下有成员时需 `recursive=true`，会先删成员再删父对象；不自动保存 |
 
 ### 设备与硬件工具（10 个）
 
@@ -245,7 +245,7 @@ ifaeasy/
   grpc_client.py     # 反射式客户端与连接单例
   diagnostics.py     # 运行日志与诊断报告
 skills/ifaeasy-st/   # 自带 skill
-tests/               # 98 个单元测试
+tests/               # 112 个单元测试
 runtime/ runtime_pkgs/  # 离线 Python 运行时与第三方依赖
 ```
 

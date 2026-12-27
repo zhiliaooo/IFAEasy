@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-27
+
+### 新增
+
+- **PRG 下 Action 全链路支持**：`ifaeasy_export_st`、`ifaeasy_apply_st`、`ifaeasy_create_object`、`ifaeasy_rename_object`、`ifaeasy_rename_variable`、`ifaeasy_delete_object` 均支持 PRG 下的 Action（含变量重命名同步更新 PRG Action、删除带 Action 的 PRG 支持 `recursive=true`）。
+- **`ifaeasy_create_object` 增强**：
+  - 支持 `folder`（相对“编程”的分组路径）、`create_folder`（自动逐级创建分组文件夹）与 `parent_id` 指定目标目录，并支持 `object_type="folder"` 直接新建分组；
+  - `method` / `action` 递归全部子文件夹查找父 FB / PRG；
+  - `method` 支持 `access`（`PUBLIC`/`PRIVATE`/`PROTECTED`/`INTERNAL`/`NONE`）与 `return_type`；
+  - 支持传 `out_dir` 将新建对象增量同步进已有导出目录与 manifest。
+- **`ifaeasy_apply_st` 支持 `allow_create`**：传 `allow_create=true` 时自动校验并创建本地新增的分组文件夹、POU、DUT、GVL、Method 与 Action，失败时自动回滚修改并逆序删除本次新建节点。
+- **`ifaeasy_compile` 默认等待构建完成**：复用编译轮询并直接返回 `ok`、`summary`、`error_count`、`warning_count` 与诊断列表（可传 `wait=false` 立即返回）；`ifaeasy_messages` 同步返回错误/警告摘要。
+
+### 修复
+
+- 修复 `compile_check` 在轮询期间可能误读上次构建残留错误的问题，同时在检测到新鲜“构建完成”消息时完整保留增量编译缓存的警告/错误。
+- 修复 `ifaeasy_compile` 在多 PLC 工程未传 `device_id` 时静默传空的问题，改为返回可选 PLC 列表提示。
+
 ## [0.1.5] - 2026-12-25
 
 ### 新增

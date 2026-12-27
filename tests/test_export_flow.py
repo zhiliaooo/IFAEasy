@@ -190,6 +190,41 @@ class ExportFlowTests(unittest.TestCase):
             self.assertTrue(any("非 ST" in w or "Main" in w for w in res["warnings"]))
             self.assertFalse(os.path.exists(os.path.join(out_dir, "PLC_1/编程/Grp/Main")))
 
+    def test_export_includes_prg_actions(self):
+        prg = native_code("PROGRAM PRG_Sample\nVAR\n    xRun : BOOL;\nEND_VAR\n", "Act_Cyclic();\n",
+                          "Program", "END_PROGRAM")
+        act = "ACTION Act_Cyclic\nBody\nxRun := TRUE;\n\nEndBody\n" + META % ("PRG_Sample.Act_Cyclic", "Action", "END_ACTION")
+        children = {
+            "DEV1": [{"identity": "PROG", "name": "编程", "type": "Logic_ProgramManager"}],
+            "PROG": [{"identity": "MOD_A", "name": "ModuleA", "type": "Logic_Folder"}],
+            "MOD_A": [{"identity": "prg1", "name": "PRG_Sample", "type": "Logic_PRG"}],
+            "prg1": [{"identity": "pa1", "name": "Act_Cyclic", "type": "Logic_POU_Action"}],
+        }
+        texts = {"prg1": prg, "pa1": act}
+        client = FakeClient({
+            (DEVICE, "GetAllDeviceInfos"): {"message": "成功", "data": [
+                {"sDeviceId": "DEV1", "sName": "PLC_1", "iCategory": 1}]},
+            (LOGIC, "GetLogicChildrenNodes"): lambda data: {
+                "message": "成功", "data": children.get(data.get("parentNodeId"), [])},
+            (LOGIC, "ExportSTSourceFile"): lambda data: {
+                "message": "成功", "data": texts.get(data["nodeId"], "")},
+            (LOGIC, "GetSTProgram"): lambda data: {"message": "成功", "data": {"language": "sT"}},
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out")
+            res = export_st(client, "PLC_1", out_dir)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["object_count"], 2)
+            self.assertEqual(res["file_count"], 3)
+            act_rel = "PLC_1/编程/ModuleA/PRG_Sample/PRG_Sample.Act_Cyclic.st"
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, act_rel)))
+            self.assertFalse(os.path.exists(os.path.join(out_dir, "PLC_1/编程/ModuleA/PRG_Sample/PRG_Sample.Act_Cyclic.decl.st")))
+            manifest = L.load_manifest(out_dir)
+            act_entry = next(o for o in manifest["objects"] if o["name"] == "Act_Cyclic")
+            self.assertEqual(act_entry["path"], "PLC_1/编程/ModuleA/PRG_Sample.Act_Cyclic")
+            self.assertEqual(act_entry["action_header"], "ACTION Act_Cyclic")
+            self.assertEqual(L.read_text(os.path.join(out_dir, act_rel)), "xRun := TRUE;\n")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

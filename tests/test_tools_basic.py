@@ -47,20 +47,58 @@ class BasicToolsTests(unittest.TestCase):
         client = FakeClient({
             ("OpenApiLogic.v1.ILogicDeviceService", "GetLogicDeviceIdByName"): {"data": "DEV1"},
             ("DeviceSystem.v1.IDeviceSystemService", "Compile"): {"message": "成功", "data": True},
+            ("DeviceSystem.v1.IDeviceSystemService", "GetCompileInfo"): {"message": "成功", "data": [
+                {"type": "WARNING", "name": "Main", "info": "w1", "dateTime": "t"},
+                {"type": "INFO", "name": "PLC_1", "info": "构建完成——0 错误，1 警告。", "dateTime": "t"},
+            ]},
         })
         res = basic.handle_basic_tool("ifaeasy_compile", {"device_id": "PLC_1"}, client)
         self.assertFalse(res["isError"])
         self.assertEqual(client.calls[1][2], {"deviceId": "DEV1"})
+        data = _payload(res)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["waited"])
+        self.assertEqual(data["error_count"], 0)
+        self.assertEqual(data["warning_count"], 1)
+        self.assertEqual(data["summary"], "构建完成——0 错误，1 警告。")
+
+    def test_compile_wait_false_returns_immediately(self):
+        client = FakeClient({
+            ("OpenApiLogic.v1.ILogicDeviceService", "GetLogicDeviceIdByName"): {"data": "DEV1"},
+            ("DeviceSystem.v1.IDeviceSystemService", "Compile"): {"message": "成功", "data": True},
+        })
+        res = basic.handle_basic_tool("ifaeasy_compile", {"device_id": "PLC_1", "wait": False}, client)
+        self.assertFalse(res["isError"])
+        data = _payload(res)
+        self.assertFalse(data["waited"])
+        self.assertEqual([c[1] for c in client.calls], ["GetLogicDeviceIdByName", "Compile"])
+
+    def test_compile_multi_plc_requires_device_id(self):
+        client = FakeClient({
+            ("OpenApiLogic.v1.ILogicDeviceService", "GetAllLogicDevices"): {"data": [
+                {"identity": "D1", "name": "PLC_1"}, {"identity": "D2", "name": "PLC_2"}]},
+        })
+        with self.assertRaises(ValueError) as ctx:
+            basic.handle_basic_tool("ifaeasy_compile", {}, client)
+        self.assertIn("PLC_1", str(ctx.exception))
+        self.assertIn("PLC_2", str(ctx.exception))
 
     def test_messages_uses_compile_info_without_device(self):
         client = FakeClient({
             ("DeviceSystem.v1.IDeviceSystemService", "GetCompileInfo"):
-                {"message": "成功", "data": [{"type": "INFO", "info": "0 错误"}]},
+                {"message": "成功", "data": [
+                    {"type": "WARNING", "name": "Main", "info": "w1"},
+                    {"type": "INFO", "info": "构建完成——0 错误，1 警告。"},
+                ]},
         })
         res = basic.handle_basic_tool("ifaeasy_messages", {"device_id": "PLC_1"}, client)
         self.assertFalse(res["isError"])
         self.assertEqual(client.calls[0][2], {})
-        self.assertEqual(_payload(res)["messages"][0]["info"], "0 错误")
+        data = _payload(res)
+        self.assertEqual(data["messages"][1]["info"], "构建完成——0 错误，1 警告。")
+        self.assertEqual(data["summary"], "构建完成——0 错误，1 警告。")
+        self.assertEqual(data["error_count"], 0)
+        self.assertEqual(data["warning_count"], 1)
 
     def test_feedback_returns_recent_log(self):
         with tempfile.TemporaryDirectory() as tmp:

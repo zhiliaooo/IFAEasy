@@ -354,6 +354,213 @@ class ApplyFlowTests(unittest.TestCase):
             self.assertEqual(calls_named(client, "UpdateSTMethod"), [])
         self.assertEqual(calls_named(client, "Save"), [])
 
+    def test_apply_updates_prg_action(self):
+        prg = native("PROGRAM PRG_Sample\nVAR\n    xRun : BOOL;\nEND_VAR\n", "Act_Cyclic();\n",
+                     "PRG_Sample", "Program", "END_PROGRAM")
+        act = "ACTION Act_Cyclic\nBody\nxRun := FALSE;\n\nEndBody\n" + META % ("PRG_Sample.Act_Cyclic", "Action", "END_ACTION")
+        state = {"prg1": prg, "pa1": act}
+        children = {
+            "DEV1": [{"identity": "PROG", "name": "编程", "type": "Logic_ProgramManager"}],
+            "PROG": [{"identity": "prg1", "name": "PRG_Sample", "type": "Logic_PRG"}],
+            "prg1": [{"identity": "pa1", "name": "Act_Cyclic", "type": "Logic_POU_Action"}],
+        }
+        client = FakeClient({
+            (DEVICE, "GetAllDeviceInfos"): {"message": "成功", "data": [
+                {"sDeviceId": "DEV1", "sName": "PLC_1", "iCategory": 1}]},
+            (LOGIC, "GetLogicChildrenNodes"): lambda data: {
+                "message": "成功", "data": children.get(data.get("parentNodeId"), [])},
+            (LOGIC, "ExportSTSourceFile"): lambda data: {"message": "成功", "data": state[data["nodeId"]]},
+            (LOGIC, "ImportSTSourceFile"): lambda data: (
+                state.__setitem__(data["nodeId"], data["stString"]) or {"message": "成功", "data": True}),
+            (LOGIC, "GetSTProgram"): lambda data: {"message": "成功", "data": {"language": "sT"}},
+            (DEVICE, "Compile"): lambda data: {"message": "成功", "data": True},
+            (DEVICE, "GetCompileInfo"): lambda data: {"message": "成功", "data": [
+                {"type": "INFO", "name": "PLC_1", "info": "构建完成——0 错误，0 警告。", "dateTime": "t"}]},
+            (PROJECT, "Save"): lambda data: {"message": "成功", "data": {}},
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out")
+            exp = export_st(client, "PLC_1", out_dir)
+            self.assertTrue(exp["ok"], exp)
+            client.calls.clear()
+            act_path = os.path.join(out_dir, "PLC_1/编程/PRG_Sample/PRG_Sample.Act_Cyclic.st")
+            write(act_path, "xRun := TRUE;\n")
+            res = apply_st(client, out_dir)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["stage"], "saved")
+            imports = calls_named(client, "ImportSTSourceFile")
+            self.assertEqual(len(imports), 1)
+            self.assertEqual(imports[0][2]["nodeId"], "pa1")
+            self.assertTrue(imports[0][2]["stString"].startswith("ACTION Act_Cyclic\nBody\nxRun := TRUE;\n"))
+            self.assertEqual(res["changed"][0]["path"], "PLC_1/编程/PRG_Sample.Act_Cyclic")
+
+    def _make_create_capable_env(self):
+        client, env = make_fake()
+        children = {
+            "DEV1": [{"identity": "PROG", "name": "编程", "type": "Logic_ProgramManager"}],
+            "PROG": [
+                {"identity": "main", "name": "Main", "type": "Logic_PRG"},
+                {"identity": "fb1", "name": "FB1", "type": "Logic_FB"},
+                {"identity": "g1", "name": "G1", "type": "Logic_GV"},
+                {"identity": "e1", "name": "E1", "type": "Logic_Enum"},
+            ],
+            "fb1": [
+                {"identity": "m1", "name": "M1", "type": "Logic_POU_Method"},
+                {"identity": "a1", "name": "A1", "type": "Logic_POU_Action"},
+            ],
+        }
+        seq = [0]
+        methods = {"m1": copy.deepcopy(env["method_state"])}
+        deleted = []
+
+        def next_id(prefix):
+            seq[0] += 1
+            return "%s_%d" % (prefix, seq[0])
+
+        def create_group(data):
+            gid = next_id("grp")
+            children.setdefault(data["parentNodeId"], []).append(
+                {"identity": gid, "name": data["groupName"], "type": "Logic_Folder"})
+            children[gid] = []
+            return {"message": "成功", "data": gid}
+
+        def create_fb(data):
+            nid = next_id("fb")
+            nm = data["sTFunctionBlock"]["programUnit"]["name"]
+            children.setdefault(data["parentNodeId"], []).append({"identity": nid, "name": nm, "type": "Logic_FB"})
+            children[nid] = []
+            env["state"][nid] = ("FUNCTION_BLOCK %s\nVAR\nEND_VAR\n\nBody\n\nEndBody\n" % nm) + \
+                META % (nm, "FunctionBlock", "END_FUNCTION_BLOCK")
+            return {"message": "成功", "data": nid}
+
+        def create_action(data):
+            nid = next_id("act")
+            nm = data["action"]["name"]
+            children.setdefault(data["parentId"], []).append({"identity": nid, "name": nm, "type": "Logic_POU_Action"})
+            env["state"][nid] = ("ACTION %s\nBody\n\nEndBody\n" % nm) + META % (nm, "Action", "END_ACTION")
+            return {"message": "成功", "data": nid}
+
+        def create_method(data):
+            nid = next_id("meth")
+            m = copy.deepcopy(data["method"])
+            m["identity"] = nid
+            methods[nid] = m
+            children.setdefault(data["parentId"], []).append({"identity": nid, "name": m["name"], "type": "Logic_POU_Method"})
+            env["state"][nid] = ("METHOD %s\n\nBody\n\nEndBody\n" % m["name"]) + META % (m["name"], "Method", "END_METHOD")
+            return {"message": "成功", "data": nid}
+
+        def get_method(data):
+            return {"message": "成功", "data": copy.deepcopy(methods[data["nodeId"]])}
+
+        def update_method(data):
+            nid = data["nodeId"]
+            m = copy.deepcopy(data["method"])
+            methods[nid] = m
+            access = {"mPublic": "PUBLIC", "mPrivate": "PRIVATE", "mProtected": "PROTECTED",
+                      "mInternal": "INTERNAL"}.get(m.get("access"), "")
+            header = "METHOD %s%s%s" % ((access + " ") if access else "", m["name"],
+                                        (" : " + m["ReturnChoiceType"]) if m.get("ReturnChoiceType") else "")
+            env["state"][nid] = header + "\n\nBody\n" + m.get("body", "") + "\nEndBody\n" + \
+                META % (m["name"], "Method", "END_METHOD")
+            return {"message": "成功", "data": True}
+
+        def delete_node(data):
+            deleted.append(data["nodeId"])
+            return {"message": "成功", "data": True}
+
+        client.handlers[(LOGIC, "GetLogicChildrenNodes")] = lambda data: {
+            "message": "成功", "data": list(children.get(data.get("parentNodeId"), []))}
+        client.handlers[(LOGIC, "CreateProgramGroup")] = create_group
+        client.handlers[(LOGIC, "CreateSTFunctionBlock")] = create_fb
+        client.handlers[(LOGIC, "CreateSTAction")] = create_action
+        client.handlers[(LOGIC, "CreateSTMethod")] = create_method
+        client.handlers[(LOGIC, "GetSTMethod")] = get_method
+        client.handlers[(LOGIC, "UpdateSTMethod")] = update_method
+        client.handlers[(LOGIC, "DeleteLogicNode")] = delete_node
+        return client, env, methods, deleted
+
+    def test_apply_allow_create_creates_folder_fb_action_method_and_updates_manifest(self):
+        client, env, methods, _ = self._make_create_capable_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out")
+            self.assertTrue(export_st(client, "PLC_1", out_dir)["ok"])
+            client.calls.clear()
+
+            # Edit existing Main + create new nested folder/FB/Action/Private BOOL Method
+            write(os.path.join(out_dir, "PLC_1/编程/Main/Main.st"), "xTest := FALSE;\n")
+            base = os.path.join(out_dir, "PLC_1/编程/ModuleA/FB/FB_Sample")
+            write(os.path.join(base, "FB_Sample.decl.st"),
+                  "FUNCTION_BLOCK FB_Sample\nVAR\n    xReady : BOOL;\nEND_VAR\n")
+            write(os.path.join(base, "FB_Sample.st"), "Act_Init();\n")
+            write(os.path.join(base, "FB_Sample.Act_Init.st"), "xReady := TRUE;\n")
+            write(os.path.join(base, "FB_Sample.M_Calc.decl.st"),
+                  "METHOD PRIVATE M_Calc : BOOL\nVAR_INPUT\n    iX : INT;\nEND_VAR\n")
+            write(os.path.join(base, "FB_Sample.M_Calc.st"), "M_Calc := iX > 0;\n")
+
+            res = apply_st(client, out_dir, allow_create=True)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["stage"], "saved")
+            self.assertEqual(len(res["changed"]), 1)
+            created_paths = [c["path"] for c in res["created"]]
+            self.assertEqual(created_paths, [
+                "PLC_1/编程/ModuleA/FB/FB_Sample",
+                "PLC_1/编程/ModuleA/FB/FB_Sample.Act_Init",
+                "PLC_1/编程/ModuleA/FB/FB_Sample.M_Calc",
+            ])
+            # Verify method access & return type
+            m_node_id = next(c["node_id"] for c in res["created"] if c["path"].endswith(".M_Calc"))
+            self.assertEqual(methods[m_node_id]["access"], "mPrivate")
+            self.assertEqual(methods[m_node_id]["ReturnChoiceType"], "BOOL")
+            self.assertEqual(methods[m_node_id]["body"], "M_Calc := iX > 0;\n")
+
+            # Second apply with no further edits -> no_changes
+            client.calls.clear()
+            res2 = apply_st(client, out_dir, allow_create=True)
+            self.assertTrue(res2["ok"], res2)
+            self.assertEqual(res2["stage"], "no_changes")
+            self.assertEqual(client.calls, [])
+
+    def test_apply_allow_create_compile_failure_rolls_back_and_deletes_created(self):
+        client, env, _, deleted = self._make_create_capable_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out")
+            self.assertTrue(export_st(client, "PLC_1", out_dir)["ok"])
+            client.calls.clear()
+
+            write(os.path.join(out_dir, "PLC_1/编程/Main/Main.st"), "xTest := FALSE;\n")
+            base = os.path.join(out_dir, "PLC_1/编程/ModuleA/FB_Sample")
+            write(os.path.join(base, "FB_Sample.decl.st"), "FUNCTION_BLOCK FB_Sample\nVAR\nEND_VAR\n")
+            write(os.path.join(base, "FB_Sample.st"), "bad syntax\n")
+            write(os.path.join(base, "FB_Sample.Act1.st"), "x := 1;\n")
+            env["compile_info"] = [{"type": "ERROR", "name": "FB_Sample", "info": "语法错误", "dateTime": "t"}]
+
+            res = apply_st(client, out_dir, allow_create=True)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["stage"], "compile_failed_rolled_back")
+            self.assertTrue(res["rolled_back"])
+            self.assertFalse(res["saved"])
+            # Created objects deleted in reverse order: action -> fb -> folder
+            self.assertEqual(len(deleted), 3)
+            self.assertTrue(deleted[0].startswith("act_"))
+            self.assertTrue(deleted[1].startswith("fb_"))
+            self.assertTrue(deleted[2].startswith("grp_"))
+            self.assertEqual(calls_named(client, "Save"), [])
+
+    def test_apply_allow_create_validation_rejects_bad_files_without_writing(self):
+        client, _, _, _ = self._make_create_capable_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "out")
+            self.assertTrue(export_st(client, "PLC_1", out_dir)["ok"])
+            client.calls.clear()
+
+            # Method under PRG is rejected before touching IFA
+            write(os.path.join(out_dir, "PLC_1/编程/Main/Main.mBad.decl.st"), "METHOD PUBLIC mBad\n")
+            write(os.path.join(out_dir, "PLC_1/编程/Main/Main.mBad.st"), "mBad := 1;\n")
+            res = apply_st(client, out_dir, allow_create=True)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["stage"], "validate")
+            self.assertEqual(client.calls, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

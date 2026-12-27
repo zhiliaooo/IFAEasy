@@ -2,7 +2,7 @@
 """Basic IFAEasy MCP tools: environment, project, device, compile, raw calls, diagnostics."""
 import re
 
-from ifaeasy import __version__, SERVER_NAME, diagnostics, discovery, grpc_client
+from ifaeasy import __version__, SERVER_NAME, compile_check, diagnostics, discovery, grpc_client
 from ifaeasy.tool_result import tool_error, tool_ok
 
 LOGIC = grpc_client.LOGIC
@@ -40,9 +40,11 @@ BASIC_TOOL_SPECS = [
     {"name": "ifaeasy_logic_tree", "description": "查看 PLC 逻辑设备或某父节点下的逻辑子节点树。不传 device_name 返回逻辑设备列表。",
      "inputSchema": _schema({"device_name": {"type": "string", "description": "PLC 设备名"},
                              "parent_node_id": {"type": "string", "description": "父节点 id；不传则用设备根节点"}})},
-    {"name": "ifaeasy_compile", "description": "编译指定 PLC 设备（自动把设备名解析成 GUID）。",
-     "inputSchema": _schema({"device_id": {"type": "string", "description": "PLC 设备名或 GUID"}})},
-    {"name": "ifaeasy_messages", "description": "读取最近一次编译/诊断消息列表（GetCompileInfo）。",
+    {"name": "ifaeasy_compile", "description": "编译指定 PLC 设备（自动把设备名解析成 GUID）。默认等待至“构建完成”并直接返回错误/警告摘要；传 wait=false 可仅触发异步编译立即返回。",
+     "inputSchema": _schema({"device_id": {"type": "string", "description": "PLC 设备名或 GUID；工程只有一台 PLC 时可省略"},
+                             "wait": {"type": "boolean", "description": "是否等待构建完成并返回诊断摘要，默认 true"},
+                             "timeout_s": {"type": "number", "description": "等待编译超时秒数，默认 120"}})},
+    {"name": "ifaeasy_messages", "description": "读取最近一次编译/诊断消息列表及错误/警告摘要（GetCompileInfo）。",
      "inputSchema": _schema({"device_id": {"type": "string", "description": "可选，保留兼容"}})},
     {"name": "ifaeasy_feedback", "description": "生成诊断报告：读取最近操作日志（含工具调用与错误），用于排查问题。用户说「生成诊断」「查看日志」「排查错误」时调用。",
      "inputSchema": _schema({"tail_kb": {"type": "number", "description": "取最近多少 KB，默认 64"}})},
@@ -76,7 +78,10 @@ def _resolve_optional_device(client, value):
     devices = client.call(LOGIC, "GetAllLogicDevices", {}).get("data") or []
     if len(devices) == 1:
         return devices[0].get("identity")
-    return ""
+    if len(devices) > 1:
+        names = [d.get("name") or d.get("sName") or d.get("identity") for d in devices]
+        raise ValueError("工程中有多台 PLC，请指定 device_id：%s" % ", ".join(str(n) for n in names))
+    raise ValueError("工程中没有 PLC 设备")
 
 
 def health_of(client=None):
@@ -177,11 +182,41 @@ def handle_basic_tool(name, args, client):
         return tool_ok({"device_id": did, "children": resp.get("data") or []})
     if name == "ifaeasy_compile":
         did = _resolve_optional_device(client, args.get("device_id"))
-        data = {"deviceId": did} if did else {}
-        return tool_ok({"response": client.call(DEVICE, "Compile", data)})
+        wait = True if args.get("wait") is None else bool(args.get("wait"))
+        if not wait:
+            data = {"deviceId": did} if did else {}
+            return tool_ok({"ok": True, "waited": False, "device_id": did,
+                            "response": client.call(DEVICE, "Compile", data)})
+        try:
+            timeout_s = float(args.get("timeout_s") or 120.0)
+        except Exception:
+            timeout_s = 120.0
+        res = compile_check.compile_and_check(client, did, timeout_s=timeout_s)
+        return tool_ok({
+            "ok": res["ok"],
+            "waited": True,
+            "device_id": did,
+            "summary": res.get("summary", ""),
+            "error_count": res.get("error_count", 0),
+            "warning_count": res.get("warning_count", 0),
+            "errors": res.get("errors") or [],
+            "warnings": res.get("warnings") or [],
+            "response": res.get("compile_response"),
+            "messages": res.get("messages") or [],
+        })
     if name == "ifaeasy_messages":
         resp = client.call(DEVICE, "GetCompileInfo", {})
-        return tool_ok({"messages": resp.get("data") or [], "message": resp.get("message", "")})
+        raw = resp.get("data") or []
+        summary = compile_check.summarize_messages(raw)
+        return tool_ok({
+            "messages": raw,
+            "message": resp.get("message", ""),
+            "summary": summary["summary"],
+            "error_count": summary["error_count"],
+            "warning_count": summary["warning_count"],
+            "errors": summary["errors"],
+            "warnings": summary["warnings"],
+        })
     if name == "ifaeasy_feedback":
         try:
             kb = int(args.get("tail_kb") or 64)

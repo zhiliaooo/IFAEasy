@@ -181,6 +181,70 @@ class ObjectOpsTests(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertEqual(calls(client, "DeleteLogicNode")[0][2]["nodeId"], "main")
 
+    def test_prg_action_rename_variable_and_delete(self):
+        prg = ("PROGRAM PRG_Sample\nVAR\n    iStep : INT;\nEND_VAR\n\nBody\n"
+               "iStep := iStep + 1;\ngCount := 1;\n\nEndBody\n"
+               "(*{\"Version\":\"1.0.0.0\",\"Path\":\"PRG_Sample\"}*)\nEND_PROGRAM")
+        prg_act = ("ACTION Act_Cyclic\nBody\niStep := 2;\ngCount := 3;\n\nEndBody\n"
+                   "(*{\"Version\":\"1.0.0.0\",\"Path\":\"PRG_Sample.Act_Cyclic\"}*)\nEND_ACTION")
+        state = {"g1": GVL, "prg1": prg, "pa1": prg_act}
+        children = {
+            "DEV1": [{"identity": "PROG", "name": "编程", "type": "Logic_ProgramManager"}],
+            "PROG": [
+                {"identity": "f_mod", "name": "ModuleA", "type": "Logic_Folder"},
+                {"identity": "g1", "name": "G1", "type": "Logic_GV"},
+            ],
+            "f_mod": [{"identity": "prg1", "name": "PRG_Sample", "type": "Logic_PRG"}],
+            "prg1": [{"identity": "pa1", "name": "Act_Cyclic", "type": "Logic_POU_Action"}],
+        }
+        client = FakeClient({
+            (DEVICE, "GetAllDeviceInfos"): {"message": "成功", "data": [
+                {"sDeviceId": "DEV1", "sName": "PLC_1", "iCategory": 1}]},
+            (LOGIC, "GetLogicChildrenNodes"): lambda data: {
+                "message": "成功", "data": children.get(data.get("parentNodeId"), [])},
+            (LOGIC, "ExportSTSourceFile"): lambda data: {"message": "成功", "data": state[data["nodeId"]]},
+            (LOGIC, "ImportSTSourceFile"): lambda data: (
+                state.__setitem__(data["nodeId"], data["stString"]) or {"message": "成功", "data": True}),
+            (LOGIC, "GetGlobalVarsTable"): lambda data: {"message": "成功", "data": {
+                "identity": "g1", "name": "G1", "variablesGroups": [
+                    {"type": "globalVars", "variables": [{"name": "gCount", "type": "INT"}], "variablesCount": 1}]}},
+            (LOGIC, "GetSTProgram"): lambda data: {"message": "成功", "data": {
+                "language": "sT", "type": "program", "body": "",
+                "programUnit": {"identity": "prg1", "name": "PRG_Sample", "variablesGroups": [
+                    {"type": "localVars", "variables": [{"name": "iStep", "type": "INT"}], "variablesCount": 1}]}}},
+            (LOGIC, "GetSTAction"): lambda data: {"message": "成功", "data": {
+                "identity": "pa1", "parentIdentity": "prg1", "name": "Act_Cyclic", "language": "sT", "body": ""}},
+            (LOGIC, "UpdateSTAction"): lambda data: {"message": "成功", "data": True},
+            (LOGIC, "DeleteLogicNode"): lambda data: {"message": "成功", "data": True},
+        })
+
+        # Rename PRG Action
+        res = rename_object(client, "action", "Act_Cyclic", "Act_Main", parent_name="PRG_Sample")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["object"]["path"], "PLC_1/编程/ModuleA/PRG_Sample.Act_Main")
+
+        # Rename PRG local variable updates PRG Action too
+        res = rename_variable(client, "iStep", "iState", "program", "PRG_Sample")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("iState := 2;", state["pa1"])
+        self.assertIn("PLC_1/编程/ModuleA/PRG_Sample.Act_Cyclic", res["updated"])
+
+        # Rename GVL variable updates PRG Action too
+        res = rename_variable(client, "gCount", "gTotal", "gvl", "G1")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("gTotal := 3;", state["pa1"])
+        self.assertIn("PLC_1/编程/ModuleA/PRG_Sample.Act_Cyclic", res["updated"])
+
+        # Delete PRG with Action requires recursive=True
+        res = delete_object(client, "program", "PRG_Sample")
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["stage"], "validate")
+        self.assertIn("Act_Cyclic", res["error"])
+
+        res = delete_object(client, "program", "PRG_Sample", recursive=True)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual([d["node_id"] for d in res["deleted"]], ["pa1", "prg1"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -84,6 +84,60 @@ class CompileCheckTests(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertTrue(any("超时" in e["text"] for e in res["errors"]))
 
+    def test_stale_error_ignored_until_fresh_completion(self):
+        client = FakeClient({
+            (DEVICE, "Compile"): {"message": "成功", "data": True},
+            (DEVICE, "GetCompileInfo"): [
+                {"message": "成功", "data": [
+                    {"type": "ERROR", "name": "OldPrg", "info": "旧编译残留错误", "dateTime": "2000-01-01 00:00:00"},
+                ]},
+                {"message": "成功", "data": [
+                    {"type": "WARNING", "name": "Main", "info": "警告1", "dateTime": "t"},
+                    {"type": "WARNING", "name": "Main", "info": "警告2", "dateTime": "t"},
+                    {"type": "INFO", "name": "PLC_1", "info": "构建完成——0 错误，2 警告。", "dateTime": "t"},
+                ]},
+            ],
+        })
+        res = compile_and_check(client, "DEV1", timeout_s=2, poll_interval_s=0)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["error_count"], 0)
+        self.assertEqual(res["warning_count"], 2)
+        self.assertEqual(res["summary"], "构建完成——0 错误，2 警告。")
+
+    def test_done_with_errors_returns_all_errors_and_summary(self):
+        client = FakeClient({
+            (DEVICE, "Compile"): {"message": "成功", "data": True},
+            (DEVICE, "GetCompileInfo"): [
+                {"message": "成功", "data": [
+                    {"type": "ERROR", "name": "M1", "info": "错误1", "dateTime": "t"},
+                    {"type": "ERROR", "name": "M2", "info": "错误2", "dateTime": "t"},
+                    {"type": "WARNING", "name": "M1", "info": "警告1", "dateTime": "t"},
+                    {"type": "INFO", "name": "PLC_1", "info": "构建完成——2 错误，1 警告。", "dateTime": "t"},
+                ]},
+            ],
+        })
+        res = compile_and_check(client, "DEV1", timeout_s=2, poll_interval_s=0)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["error_count"], 2)
+        self.assertEqual(res["warning_count"], 1)
+        self.assertEqual(res["summary"], "构建完成——2 错误，1 警告。")
+
+    def test_incremental_build_retains_cached_timestamp_warnings_on_completion(self):
+        client = FakeClient({
+            (DEVICE, "Compile"): {"message": "成功", "data": True},
+            (DEVICE, "GetCompileInfo"): [
+                {"message": "成功", "data": [
+                    {"type": "WARNING", "name": "CachedPou", "info": "既有警告", "dateTime": "2000-01-01 00:00:00"},
+                    {"type": "WARNING", "name": "NewPou", "info": "新警告", "dateTime": "t"},
+                    {"type": "INFO", "name": "PLC_1", "info": "构建完成——0 错误，2 警告。", "dateTime": "t"},
+                ]},
+            ],
+        })
+        res = compile_and_check(client, "DEV1", timeout_s=2, poll_interval_s=0)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["warning_count"], 2)
+        self.assertEqual(res["summary"], "构建完成——0 错误，2 警告。")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
